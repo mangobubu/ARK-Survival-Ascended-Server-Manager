@@ -15,8 +15,10 @@ pub(super) fn read_session_settings(document: &IniDocument, config: &mut Map<Str
         "sessionName",
     );
 
-    for (ini_key, config_key) in [("Port", "gamePort"), ("QueryPort", "queryPort")] {
-        map_u16(document, config, SESSION_SETTINGS, ini_key, config_key);
+    map_u16(document, config, SESSION_SETTINGS, "Port", "gamePort");
+    // 旧管理器把查询端口写入了 INI，读取时也要将它从待保留的配置项中排除。
+    for &(section, key) in crate::ark_config_game_user_settings::LEGACY_QUERY_PORT_KEYS {
+        document.get(&[section], key);
     }
 
     map_u32(

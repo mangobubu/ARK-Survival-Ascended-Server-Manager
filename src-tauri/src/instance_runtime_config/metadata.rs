@@ -1,4 +1,5 @@
 use super::ports::{instance_uses_port, system_port_unavailable_reason};
+use super::validation::{validate_cluster_directory, validate_instance_ports};
 use crate::models::ServerInstance;
 use serde_json::Value;
 
@@ -18,9 +19,6 @@ pub(crate) fn instance_with_config_metadata(
     if let Some(game_port) = config_u16(config, "gamePort") {
         updated.game_port = game_port;
     }
-    if let Some(query_port) = config_u16(config, "queryPort") {
-        updated.query_port = query_port;
-    }
     if let Some(rcon_port) = config_u16(config, "rconPort") {
         updated.rcon_port = rcon_port;
     }
@@ -30,6 +28,10 @@ pub(crate) fn instance_with_config_metadata(
     if let Some(cluster_id) = trimmed_config_string(config, "clusterId") {
         updated.cluster_id = cluster_id;
     }
+    validate_cluster_directory(
+        &updated.cluster_id,
+        config.get("clusterDirOverride").and_then(Value::as_str),
+    )?;
     if let Some(pve) = config.get("pve").and_then(Value::as_bool) {
         updated.mode = if pve { "PvE" } else { "PvP" }.to_string();
     }
@@ -52,18 +54,7 @@ fn validate_updated_instance_metadata(
     {
         return Err(format!("实例名称已存在：{}", updated.name.trim()));
     }
-    if [updated.game_port, updated.query_port, updated.rcon_port]
-        .iter()
-        .any(|port| *port < 1024)
-    {
-        return Err("端口必须在 1024-65535 范围内".to_string());
-    }
-    if updated.game_port == updated.query_port
-        || updated.game_port == updated.rcon_port
-        || updated.query_port == updated.rcon_port
-    {
-        return Err("游戏端口、查询端口和 RCON 端口不能重复".to_string());
-    }
+    validate_instance_ports(updated.game_port, updated.rcon_port)?;
 
     let other_instances: Vec<ServerInstance> = instances
         .iter()
@@ -72,7 +63,6 @@ fn validate_updated_instance_metadata(
         .collect();
     for (port, label) in [
         (updated.game_port, "游戏端口"),
-        (updated.query_port, "查询端口"),
         (updated.rcon_port, "RCON 端口"),
     ] {
         if instance_uses_port(&other_instances, port) {
@@ -81,7 +71,6 @@ fn validate_updated_instance_metadata(
     }
     for (next_port, previous_port, label) in [
         (updated.game_port, current.game_port, "游戏端口"),
-        (updated.query_port, current.query_port, "查询端口"),
         (updated.rcon_port, current.rcon_port, "RCON 端口"),
     ] {
         if next_port != previous_port

@@ -1,6 +1,8 @@
+pub(crate) mod overrides;
 use crate::ark_config_values::{
     append_custom_ini_settings, bool_value, ini_bool, number_f64, number_u32,
 };
+use overrides::Section;
 use serde_json::Value;
 
 pub(crate) fn render_game_ini(config: &Value) -> String {
@@ -208,6 +210,7 @@ pub(crate) fn render_game_ini(config: &Value) -> String {
         ),
     ];
 
+    overrides::append_overrides(&mut lines, Section::ShooterGameMode, config);
     lines.extend(render_item_stack_override_lines(config));
     append_custom_ini_settings(&mut lines, config, "customGameIniSettings");
     lines.push(String::new());

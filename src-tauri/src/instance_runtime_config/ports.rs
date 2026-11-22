@@ -18,12 +18,12 @@ pub(crate) fn ensure_port_available(
 pub(crate) fn instance_uses_port(instances: &[ServerInstance], port: u16) -> bool {
     instances
         .iter()
-        .any(|item| item.game_port == port || item.query_port == port || item.rcon_port == port)
+        .any(|item| item.game_port == port || item.rcon_port == port)
 }
 
 pub(crate) fn validate_port_kind(port_kind: &str) -> Result<(), String> {
     match port_kind {
-        "gamePort" | "queryPort" | "rconPort" => Ok(()),
+        "gamePort" | "rconPort" => Ok(()),
         _ => Err(format!("未知端口类型：{port_kind}")),
     }
 }
@@ -31,7 +31,6 @@ pub(crate) fn validate_port_kind(port_kind: &str) -> Result<(), String> {
 fn port_for_kind(instance: &ServerInstance, port_kind: &str) -> Result<u16, String> {
     match port_kind {
         "gamePort" => Ok(instance.game_port),
-        "queryPort" => Ok(instance.query_port),
         "rconPort" => Ok(instance.rcon_port),
         _ => Err(format!("未知端口类型：{port_kind}")),
     }

@@ -1,0 +1,814 @@
+{
+  "booleans": {
+    "passiveDefensesDamageRiderlessDinos": {
+      "ini": "bPassiveDefensesDamageRiderlessDinos",
+      "section": "ShooterGameMode",
+      "group": "建筑、部落与衰减",
+      "label": "被动防御伤害无骑手生物",
+      "default": false,
+      "help": "允许尖刺墙伤害野生或无骑手的生物。"
+    },
+    "disablePveGamma": {
+      "ini": "DisablePvEGamma",
+      "section": "ServerSettings",
+      "group": "建筑、部落与衰减",
+      "label": "禁用 PvE 伽马调整",
+      "default": false,
+      "help": "阻止 PvE 玩家使用 gamma 控制台命令。"
+    },
+    "overrideStructurePlatformPrevention": {
+      "ini": "OverrideStructurePlatformPrevention",
+      "section": "ServerSettings",
+      "group": "建筑、部落与衰减",
+      "label": "允许在平台鞍上放置受限建筑",
+      "default": false,
+      "help": "允许在平台鞍上放置炮塔、尖刺等受限建筑。"
+    },
+    "ignoreLimitMaxStructuresInRangeTypeFlag": {
+      "ini": "IgnoreLimitMaxStructuresInRangeTypeFlag",
+      "section": "ServerSettings",
+      "group": "建筑、部落与衰减",
+      "label": "忽略装饰建筑区域上限",
+      "default": false,
+      "help": "解除旗帜、告示牌等装饰物的区域数量限制。"
+    },
+    "gameDinoStackingDetection": {
+      "ini": "EnableDinoStackingDetection",
+      "section": "ShooterGameMode",
+      "group": "生物堆叠检测",
+      "label": "检测过度堆叠（Game.ini）",
+      "default": null,
+      "help": "检测成年生物在狭小区域内过度重叠。"
+    },
+    "serverDinoStackingDetection": {
+      "ini": "EnableDinoStackingDetection",
+      "section": "ServerSettings",
+      "group": "生物堆叠检测",
+      "label": "检测过度堆叠（GameUserSettings.ini）",
+      "default": null,
+      "help": "检测成年生物在狭小区域内过度重叠。"
+    },
+    "disableLootCrates": {
+      "ini": "bDisableLootCrates",
+      "section": "ShooterGameMode",
+      "group": "资源、物品与战利品",
+      "label": "禁用普通战利品箱",
+      "default": false,
+      "help": "停止生成普通战利品箱；神器容器仍可生成。",
+      "asaUnverified": true
+    },
+    "increasePvPRespawnInterval": {
+      "ini": "bIncreasePvPRespawnInterval",
+      "section": "ShooterGameMode",
+      "group": "游戏规则与倍率",
+      "label": "递增 PvP 复活等待",
+      "default": true,
+      "help": "短时间内多次被敌方击杀时逐次延长复活等待。",
+      "asaUnverified": true
+    },
+    "autoPveTimer": {
+      "ini": "bAutoPvETimer",
+      "section": "ShooterGameMode",
+      "group": "游戏规则与倍率",
+      "label": "按时段启用 PvE",
+      "default": false,
+      "help": "启用自动 PvE 时段，起止时间由相应计时设置决定。",
+      "asaUnverified": true
+    },
+    "pveAllowTribeWar": {
+      "ini": "bPvEAllowTribeWar",
+      "section": "ShooterGameMode",
+      "group": "玩家、疾病与部落",
+      "label": "允许 PvE 部落宣战",
+      "default": true,
+      "help": "允许部落约定战争时段。",
+      "asaUnverified": true
+    },
+    "pveAllowTribeWarCancel": {
+      "ini": "bPvEAllowTribeWarCancel",
+      "section": "ShooterGameMode",
+      "group": "玩家、疾病与部落",
+      "label": "允许取消 PvE 部落战争",
+      "default": false,
+      "help": "允许在约定的战争开始前取消。",
+      "asaUnverified": true
+    },
+    "allowCustomRecipes": {
+      "ini": "bAllowCustomRecipes",
+      "section": "ShooterGameMode",
+      "group": "经验与制作",
+      "label": "启用自定义食谱",
+      "default": true,
+      "help": "允许玩家创建自定义烹饪配方。",
+      "asaUnverified": true
+    },
+    "useCorpseLocator": {
+      "ini": "bUseCorpseLocator",
+      "section": "ShooterGameMode",
+      "group": "聊天与玩家体验",
+      "label": "显示尸体定位光柱",
+      "default": true,
+      "help": "显示玩家上一次死亡位置的绿色光柱。",
+      "asaUnverified": true
+    },
+    "allowPlatformSaddleMultiFloors": {
+      "ini": "bAllowPlatformSaddleMultiFloors",
+      "section": "ShooterGameMode",
+      "group": "建筑、部落与衰减",
+      "label": "平台鞍允许多层建筑",
+      "default": false,
+      "help": "允许在平台鞍上建造多层平台。",
+      "asaUnverified": true
+    },
+    "disableGenesisMissions": {
+      "ini": "bDisableGenesisMissions",
+      "section": "ShooterGameMode",
+      "group": "地图专属",
+      "label": "禁用创世任务",
+      "default": false,
+      "help": "关闭创世地图上的任务。",
+      "maps": [
+        "Genesis_WP"
+      ],
+      "asaUnverified": true
+    },
+    "allowUnclaimDinos": {
+      "ini": "bAllowUnclaimDinos",
+      "section": "ShooterGameMode",
+      "group": "生物、飞行与冷冻舱",
+      "label": "允许放弃驯服生物",
+      "default": true,
+      "help": "允许玩家主动放弃生物的所有权。"
+    },
+    "allowUnalignedDinoBasing": {
+      "ini": "bFlyerPlatformAllowUnalignedDinoBasing",
+      "section": "ShooterGameMode",
+      "group": "生物、飞行与冷冻舱",
+      "label": "允许非盟友生物停留在飞行平台",
+      "default": false,
+      "help": "允许非盟友的驯服生物停留在飞行中的风神翼龙平台上。",
+      "asaUnverified": true
+    },
+    "limitTurretsInRange": {
+      "ini": "bLimitTurretsInRange",
+      "section": "ShooterGameMode",
+      "group": "建筑、部落与衰减",
+      "label": "限制区域炮塔数量",
+      "default": true,
+      "help": "限制一定范围内自动炮塔和 X 种植物的数量。",
+      "asaUnverified": true
+    },
+    "hardLimitTurretsInRange": {
+      "ini": "bHardLimitTurretsInRange",
+      "section": "ShooterGameMode",
+      "group": "建筑、部落与衰减",
+      "label": "对已有炮塔执行硬上限",
+      "default": false,
+      "help": "将区域数量硬上限应用到已建造的炮塔。",
+      "asaUnverified": true
+    },
+    "ignoreStructuresPreventionVolumes": {
+      "ini": "bIgnoreStructuresPreventionVolumes",
+      "section": "ShooterGameMode",
+      "group": "建筑、部落与衰减",
+      "label": "允许在地图限制区域建造",
+      "default": false,
+      "help": "忽略部分地图的禁建体积，例如某些方尖碑或入口附近。"
+    },
+    "genesisUseStructuresPreventionVolumes": {
+      "ini": "bGenesisUseStructuresPreventionVolumes",
+      "section": "ShooterGameMode",
+      "group": "地图专属",
+      "label": "限制创世任务区域建造",
+      "default": false,
+      "help": "在创世第一部的任务区域执行禁建限制。",
+      "maps": [
+        "Genesis_WP"
+      ],
+      "asaUnverified": true
+    },
+    "multiHomeEnabled": {
+      "ini": "MultiHome",
+      "section": "MultiHome",
+      "group": "网络与远程管理",
+      "label": "启用多网卡绑定",
+      "default": false,
+      "help": "启用指定 IP 的多网卡监听。",
+      "asaUnverified": true
+    },
+    "allowMultipleTamedUnicorns": {
+      "ini": "AllowMultipleTamedUnicorns",
+      "section": "Ragnarok",
+      "group": "地图专属",
+      "label": "允许多只驯服独角兽",
+      "default": false,
+      "help": "允许保有多只已驯独角兽，同时可有一只野生独角兽。",
+      "maps": [
+        "Ragnarok_WP"
+      ],
+      "asaUnverified": true
+    },
+    "enableVolcano": {
+      "ini": "EnableVolcano",
+      "section": "Ragnarok",
+      "group": "地图专属",
+      "label": "启用火山活动",
+      "default": true,
+      "help": "控制仙境地图的火山活动。",
+      "maps": [
+        "Ragnarok_WP"
+      ],
+      "asaUnverified": true
+    },
+    "tribeLogDestroyedEnemyStructures": {
+      "ini": "TribeLogDestroyedEnemyStructures",
+      "section": "ServerSettings",
+      "group": "服务端日志参数",
+      "label": "记录敌对建筑被摧毁",
+      "default": false,
+      "help": "将敌对建筑被摧毁的事件写入部落日志。",
+      "asaUnverified": true
+    },
+    "preventTemplateOnSaddle": {
+      "ini": "PreventTemplateOnSaddle",
+      "section": "ServerSettings",
+      "group": "建筑、部落与衰减",
+      "label": "禁止平台鞍模板建造",
+      "default": null,
+      "help": "限制用模板锤在平台鞍上建造。"
+    },
+    "forceGachaUnhappyInCaves": {
+      "ini": "ForceGachaUnhappyInCaves",
+      "section": "ServerSettings",
+      "group": "生物、飞行与冷冻舱",
+      "label": "洞穴内的嘎查强制不高兴",
+      "default": true,
+      "help": "控制 Gacha 进入洞穴后的状态。"
+    },
+    "filterTribeNames": {
+      "ini": "bFilterTribeNames",
+      "section": "ServerSettings",
+      "group": "聊天与玩家体验",
+      "label": "过滤部落名称",
+      "default": false,
+      "help": "按服务器词表过滤部落名称。",
+      "asaUnverified": true
+    },
+    "filterCharacterNames": {
+      "ini": "bFilterCharacterNames",
+      "section": "ServerSettings",
+      "group": "聊天与玩家体验",
+      "label": "过滤角色名称",
+      "default": false,
+      "help": "按服务器词表过滤角色名称。",
+      "asaUnverified": true
+    },
+    "filterChat": {
+      "ini": "bFilterChat",
+      "section": "ServerSettings",
+      "group": "聊天与玩家体验",
+      "label": "过滤聊天内容",
+      "default": false,
+      "help": "切换服务器聊天词表过滤。",
+      "asaUnverified": true
+    },
+    "allowSharedConnections": {
+      "ini": "AllowSharedConnections",
+      "section": "ServerSettings",
+      "group": "准入与跨服传输",
+      "label": "允许家庭共享连接",
+      "default": false,
+      "help": "允许使用家庭共享的玩家连接。",
+      "asaUnverified": true
+    },
+    "allowTekSuitPowersInGenesis": {
+      "ini": "AllowTekSuitPowersInGenesis",
+      "section": "ServerSettings",
+      "group": "地图专属",
+      "label": "允许创世泰克套装能力",
+      "default": false,
+      "help": "允许在创世第一部使用泰克套装能力。",
+      "maps": [
+        "Genesis_WP"
+      ],
+      "asaUnverified": true
+    },
+    "enableCryoSicknessPve": {
+      "ini": "EnableCryoSicknessPVE",
+      "section": "ServerSettings",
+      "group": "生物、飞行与冷冻舱",
+      "label": "启用 PvE 冷冻病",
+      "default": false,
+      "help": "启用 PvE 中投放冷冻舱生物后的冷却机制。",
+      "asaUnverified": true
+    },
+    "useFjordurTraversalBuff": {
+      "ini": "UseFjordurTraversalBuff",
+      "section": "ServerSettings",
+      "group": "地图专属",
+      "label": "启用菲尤尔区域传送",
+      "default": false,
+      "help": "用于提供此机制的菲尤尔地图；兼容性由实际地图决定。",
+      "maps": [
+        "Fjordur"
+      ],
+      "asaUnverified": true
+    },
+    "alwaysNotifyPlayerLeft": {
+      "ini": "alwaysNotifyPlayerLeft",
+      "section": "ServerSettings",
+      "group": "聊天与玩家体验",
+      "label": "总是通知玩家离开",
+      "default": false,
+      "help": "玩家离线时显示离开通知。",
+      "asaUnverified": true
+    },
+    "autoDestroyDecayedDinos": {
+      "ini": "AutoDestroyDecayedDinos",
+      "section": "ServerSettings",
+      "group": "离线保护与衰减",
+      "label": "清理已衰败的驯服生物",
+      "default": false,
+      "help": "区域加载时清理已衰败并可被认领的驯服生物。",
+      "asaUnverified": true
+    },
+    "useOptimizedHarvestingHealth": {
+      "ini": "UseOptimizedHarvestingHealth",
+      "section": "ServerSettings",
+      "group": "资源、物品与战利品",
+      "label": "启用资源采集优化",
+      "default": false,
+      "help": "优化高采集倍率下的节点处理，可能减少稀有掉落。",
+      "asaUnverified": true
+    },
+    "pvpStructureDecay": {
+      "ini": "PvPStructureDecay",
+      "section": "ServerSettings",
+      "group": "离线保护与衰减",
+      "label": "PvP 建筑衰败",
+      "default": false,
+      "help": "在启用离线保护的 PvP 服务器上启用建筑衰败。",
+      "asaUnverified": true
+    },
+    "onlyAutoDestroyCoreStructures": {
+      "ini": "OnlyAutoDestroyCoreStructures",
+      "section": "ServerSettings",
+      "group": "离线保护与衰减",
+      "label": "仅自动销毁核心建筑",
+      "default": false,
+      "help": "将自动销毁限定在地基等核心建筑，失去支撑的建筑仍可倒塌。",
+      "asaUnverified": true
+    },
+    "onlyDecayUnsnappedCoreStructures": {
+      "ini": "OnlyDecayUnsnappedCoreStructures",
+      "section": "ServerSettings",
+      "group": "离线保护与衰减",
+      "label": "仅衰败独立核心建筑",
+      "default": false,
+      "help": "仅对未吸附连接的地基、柱子等核心建筑启用衰败。",
+      "asaUnverified": true
+    },
+    "allowIntegratedSPlusStructures": {
+      "ini": "AllowIntegratedSPlusStructures",
+      "section": "ServerSettings",
+      "group": "建筑、部落与衰减",
+      "label": "允许内置 S+ 建筑",
+      "default": true,
+      "help": "控制游戏内整合的 S+ 建筑。",
+      "asaUnverified": true
+    },
+    "needsPowerToActivateAquaticCompartments": {
+      "ini": "NeedsPowerToActivateAquaticCompartments",
+      "section": "ServerSettings",
+      "group": "建筑、部落与衰减",
+      "label": "水生舱启动需要供电",
+      "default": true,
+      "help": "启用后水生舱需要供电才能激活。"
+    }
+  },
+  "numbers": {
+    "playerHealthPerLevel": {
+      "ini": "PerLevelStatsMultiplier_Player[0]",
+      "section": "ShooterGameMode",
+      "group": "玩家每级属性成长",
+      "label": "生命值",
+      "default": 1,
+      "help": "玩家将一个升级点投入生命值时的属性增量倍率。"
+    },
+    "playerFoodPerLevel": {
+      "ini": "PerLevelStatsMultiplier_Player[4]",
+      "section": "ShooterGameMode",
+      "group": "玩家每级属性成长",
+      "label": "食物",
+      "default": 1,
+      "help": "玩家将一个升级点投入食物时的属性增量倍率。"
+    },
+    "playerWaterPerLevel": {
+      "ini": "PerLevelStatsMultiplier_Player[5]",
+      "section": "ShooterGameMode",
+      "group": "玩家每级属性成长",
+      "label": "水分",
+      "default": 1,
+      "help": "玩家将一个升级点投入水分时的属性增量倍率。"
+    },
+    "playerWeightPerLevel": {
+      "ini": "PerLevelStatsMultiplier_Player[7]",
+      "section": "ShooterGameMode",
+      "group": "玩家每级属性成长",
+      "label": "负重",
+      "default": 1,
+      "help": "玩家将一个升级点投入负重时的属性增量倍率。"
+    },
+    "playerFortitudePerLevel": {
+      "ini": "PerLevelStatsMultiplier_Player[10]",
+      "section": "ShooterGameMode",
+      "group": "玩家每级属性成长",
+      "label": "抗性",
+      "default": 1,
+      "help": "玩家将一个升级点投入抗性时的属性增量倍率。"
+    },
+    "playerCraftingSpeedPerLevel": {
+      "ini": "PerLevelStatsMultiplier_Player[11]",
+      "section": "ShooterGameMode",
+      "group": "玩家每级属性成长",
+      "label": "制作速度",
+      "default": 1,
+      "help": "玩家将一个升级点投入制作速度时的属性增量倍率。"
+    },
+    "cryoHospitalHoursToRegenHP": {
+      "ini": "CryoHospitalHoursToRegenHP",
+      "section": "ServerSettings",
+      "group": "低温医院",
+      "label": "低温医院生命恢复（小时）",
+      "default": 1,
+      "help": "适用于接受低温医院处理的驯服生物。"
+    },
+    "cryoHospitalHoursToRegenFood": {
+      "ini": "CryoHospitalHoursToRegenFood",
+      "section": "ServerSettings",
+      "group": "低温医院",
+      "label": "低温医院食物恢复（小时）",
+      "default": 24,
+      "help": "适用于接受低温医院处理的驯服生物。"
+    },
+    "cryoHospitalHoursToDrainTorpor": {
+      "ini": "CryoHospitalHoursToDrainTorpor",
+      "section": "ServerSettings",
+      "group": "低温医院",
+      "label": "低温医院清除眩晕（小时）",
+      "default": 1,
+      "help": "适用于接受低温医院处理的驯服生物。"
+    },
+    "cryoHospitalMatingCooldownReduction": {
+      "ini": "CryoHospitalMatingCooldownReduction",
+      "section": "ServerSettings",
+      "group": "低温医院",
+      "label": "低温医院交配冷却缩减倍率",
+      "default": 2,
+      "help": "适用于接受低温医院处理的驯服生物。"
+    },
+    "gameDinoStackingCheckRadius": {
+      "ini": "DinoStackingCheckRadius",
+      "section": "ShooterGameMode",
+      "group": "生物堆叠检测",
+      "label": "检测半径（Game.ini）",
+      "default": null,
+      "help": "检查生物重叠时使用的半径。ASA 88.22 补丁示例为 50。"
+    },
+    "gameDinoStackingMaxOverlap": {
+      "ini": "DinoStackingMaxOverlap",
+      "section": "ShooterGameMode",
+      "group": "生物堆叠检测",
+      "label": "最大重叠数（Game.ini）",
+      "default": null,
+      "help": "过度堆叠的数量阈值。ASA 88.22 补丁示例为 50。",
+      "integer": true
+    },
+    "gameDinoStackingChecksPerFrame": {
+      "ini": "DinoStackingChecksPerFrame",
+      "section": "ShooterGameMode",
+      "group": "生物堆叠检测",
+      "label": "每帧检测次数（Game.ini）",
+      "default": null,
+      "help": "每帧分配的堆叠检查次数。ASA 88.22 补丁示例为 5。",
+      "integer": true
+    },
+    "serverDinoStackingCheckRadius": {
+      "ini": "DinoStackingCheckRadius",
+      "section": "ServerSettings",
+      "group": "生物堆叠检测",
+      "label": "检测半径（GameUserSettings.ini）",
+      "default": null,
+      "help": "检查生物重叠时使用的半径。ASA 88.22 补丁示例为 50。"
+    },
+    "serverDinoStackingMaxOverlap": {
+      "ini": "DinoStackingMaxOverlap",
+      "section": "ServerSettings",
+      "group": "生物堆叠检测",
+      "label": "最大重叠数（GameUserSettings.ini）",
+      "default": null,
+      "help": "过度堆叠的数量阈值。ASA 88.22 补丁示例为 50。",
+      "integer": true
+    },
+    "serverDinoStackingChecksPerFrame": {
+      "ini": "DinoStackingChecksPerFrame",
+      "section": "ServerSettings",
+      "group": "生物堆叠检测",
+      "label": "每帧检测次数（GameUserSettings.ini）",
+      "default": null,
+      "help": "每帧分配的堆叠检查次数。ASA 88.22 补丁示例为 5。",
+      "integer": true
+    },
+    "offlinePvpLoginInvincibility": {
+      "ini": "PreventOfflinePvPConnectionInvincibleInterval",
+      "section": "ShooterGameMode",
+      "group": "离线保护与衰减",
+      "label": "离线保护登录免伤（秒）",
+      "default": 5,
+      "help": "设置玩家重新登录后的免伤时长。",
+      "asaUnverified": true
+    },
+    "poweredBatteryDrainPerSecond": {
+      "ini": "GlobalPoweredBatteryDurabilityDecreasePerSecond",
+      "section": "ShooterGameMode",
+      "group": "建筑、部落与衰减",
+      "label": "充能电池每秒消耗",
+      "default": 3,
+      "help": "控制充能电池给设备供电时的耐久消耗速率。",
+      "asaUnverified": true
+    },
+    "baseHexagonRewardMultiplier": {
+      "ini": "BaseHexagonRewardMultiplier",
+      "section": "ShooterGameMode",
+      "group": "地图专属",
+      "label": "任务货币奖励倍率",
+      "default": 1,
+      "help": "调整创世六角币奖励，也影响 Club ARK 的代币奖励。",
+      "maps": [
+        "Genesis_WP",
+        "BobsMissions_WP"
+      ]
+    },
+    "hexagonCostMultiplier": {
+      "ini": "HexagonCostMultiplier",
+      "section": "ShooterGameMode",
+      "group": "地图专属",
+      "label": "商店货币价格倍率",
+      "default": 1,
+      "help": "调整六角币商店或 Club ARK 代币商店的价格。",
+      "maps": [
+        "Genesis_WP",
+        "BobsMissions_WP"
+      ]
+    },
+    "playerHarvestingDamage": {
+      "ini": "PlayerHarvestingDamageMultiplier",
+      "section": "ShooterGameMode",
+      "group": "资源、物品与战利品",
+      "label": "玩家采集伤害倍率",
+      "default": 1,
+      "help": "玩家每击对资源节点造成的采集伤害倍率。",
+      "asaUnverified": true
+    },
+    "dinoHarvestingDamage": {
+      "ini": "DinoHarvestingDamageMultiplier",
+      "section": "ShooterGameMode",
+      "group": "资源、物品与战利品",
+      "label": "生物采集伤害倍率",
+      "default": 3.2,
+      "help": "驯服生物每击对资源节点造成的采集伤害倍率。",
+      "asaUnverified": true
+    },
+    "passiveTameInterval": {
+      "ini": "PassiveTameIntervalMultiplier",
+      "section": "ShooterGameMode",
+      "group": "生物、飞行与冷冻舱",
+      "label": "被动驯服喂食间隔倍率",
+      "default": 1,
+      "help": "缩放被动驯服两次喂食之间的等待时间。",
+      "asaUnverified": true
+    },
+    "pvpZoneStructureDamage": {
+      "ini": "PvPZoneStructureDamageMultiplier",
+      "section": "ShooterGameMode",
+      "group": "建筑、部落与衰减",
+      "label": "洞穴建筑承伤倍率",
+      "default": 6,
+      "help": "缩放洞穴等 PvP 高伤害区域内建筑承受的伤害。",
+      "asaUnverified": true
+    },
+    "fastDecayInterval": {
+      "ini": "FastDecayInterval",
+      "section": "ShooterGameMode",
+      "group": "离线保护与衰减",
+      "label": "快速衰败时间（秒）",
+      "default": 43200,
+      "help": "与独立核心建筑快速衰败开关配合使用。",
+      "integer": true,
+      "asaUnverified": true
+    },
+    "unicornSpawnInterval": {
+      "ini": "UnicornSpawnInterval",
+      "section": "Ragnarok",
+      "group": "地图专属",
+      "label": "独角兽最短刷新间隔（小时）",
+      "default": 24,
+      "help": "独角兽被杀死或驯服后的最短刷新等待。",
+      "maps": [
+        "Ragnarok_WP"
+      ],
+      "integer": true,
+      "asaUnverified": true
+    },
+    "volcanoInterval": {
+      "ini": "VolcanoInterval",
+      "section": "Ragnarok",
+      "group": "地图专属",
+      "label": "火山活动间隔倍率",
+      "default": 0,
+      "help": "0 使用地图默认间隔，正数缩放两次活动之间的等待。",
+      "maps": [
+        "Ragnarok_WP"
+      ],
+      "asaUnverified": true
+    },
+    "volcanoIntensity": {
+      "ini": "VolcanoIntensity",
+      "section": "Ragnarok",
+      "group": "地图专属",
+      "label": "火山喷发强度",
+      "default": 1,
+      "help": "数值越小，火山喷发越强。",
+      "maps": [
+        "Ragnarok_WP"
+      ],
+      "min": 0.25,
+      "asaUnverified": true
+    },
+    "motdDuration": {
+      "ini": "Duration",
+      "section": "MessageOfTheDay",
+      "group": "登录公告",
+      "label": "公告显示时间（秒）",
+      "default": 20,
+      "help": "登录公告在玩家屏幕上停留的时间。",
+      "integer": true
+    },
+    "youngIceFoxDeathCooldown": {
+      "ini": "YoungIceFoxDeathCooldown",
+      "section": "ServerSettings",
+      "group": "生物、飞行与冷冻舱",
+      "label": "Veilwyn 重现冷却（秒）",
+      "default": 3600,
+      "help": "伙伴 Veilwyn 受到致命伤后重新出现的冷却时间。",
+      "positive": true
+    },
+    "armadoggoDeathCooldown": {
+      "ini": "ArmadoggoDeathCooldown",
+      "section": "ServerSettings",
+      "group": "生物、飞行与冷冻舱",
+      "label": "Armadoggo 重现冷却（秒）",
+      "default": 3600,
+      "help": "伙伴 Armadoggo 受到致命伤后重新出现的冷却时间。",
+      "positive": true
+    },
+    "outpostAllowMaxStructuresNearby": {
+      "ini": "OutpostAllowMaxStructuresNearby",
+      "section": "ServerSettings",
+      "group": "地图专属",
+      "label": "普通前哨附近建筑上限",
+      "default": null,
+      "help": "失落之地普通前哨附近允许的建筑数量。",
+      "maps": [
+        "LostColony_WP"
+      ],
+      "integer": true
+    },
+    "cityOutpostAllowMaxStructuresNearby": {
+      "ini": "CityOutpostAllowMaxStructuresNearby",
+      "section": "ServerSettings",
+      "group": "地图专属",
+      "label": "城市前哨附近建筑上限",
+      "default": null,
+      "help": "失落之地城市前哨附近允许的建筑数量。",
+      "maps": [
+        "LostColony_WP"
+      ],
+      "integer": true
+    },
+    "maxGateFrameOnSaddles": {
+      "ini": "MaxGateFrameOnSaddles",
+      "section": "ServerSettings",
+      "group": "建筑、部落与衰减",
+      "label": "每个平台鞍门框上限",
+      "default": 0,
+      "help": "限制每个平台鞍可以新放置的大门框数量。",
+      "integer": true,
+      "asaUnverified": true
+    },
+    "maxHexagonsPerCharacter": {
+      "ini": "MaxHexagonsPerCharacter",
+      "section": "ServerSettings",
+      "group": "地图专属",
+      "label": "角色六角币持有上限",
+      "default": 2000000000,
+      "help": "控制创世角色最多可持有的六角币数量。",
+      "maps": [
+        "Genesis_WP"
+      ],
+      "integer": true,
+      "asaUnverified": true
+    },
+    "personalTamedDinosSaddleStructureCost": {
+      "ini": "PersonalTamedDinosSaddleStructureCost",
+      "section": "ServerSettings",
+      "group": "生物、飞行与冷冻舱",
+      "label": "带建筑的平台鞍占用驯服名额",
+      "default": 0,
+      "help": "单只载有建筑的平台鞍生物占用的部落驯服名额。",
+      "integer": true,
+      "asaUnverified": true
+    },
+    "maxPlatformSaddleStructureLimit": {
+      "ini": "MaxPlatformSaddleStructureLimit",
+      "section": "ServerSettings",
+      "group": "建筑、部落与衰减",
+      "label": "全图平台生物和木筏上限",
+      "default": 75,
+      "help": "限制整张地图上搭载平台的生物及木筏数量。",
+      "integer": true,
+      "asaUnverified": true
+    },
+    "structurePreventResourceRadiusMultiplier": {
+      "ini": "StructurePreventResourceRadiusMultiplier",
+      "section": "ServerSettings",
+      "group": "资源、物品与战利品",
+      "label": "建筑阻止资源刷新半径倍率",
+      "default": 1,
+      "help": "与 Game.ini 的建筑资源刷新半径倍率同时设置时会叠乘。"
+    },
+    "implantSuicideCooldown": {
+      "ini": "ImplantSuicideCD",
+      "section": "ServerSettings",
+      "group": "玩家、疾病与部落",
+      "label": "植入体重生冷却（秒）",
+      "default": 28800,
+      "help": "玩家连续使用植入体重生功能时的等待时间。"
+    },
+    "outpostSigilRewardMultiplier": {
+      "ini": "OutpostSigilRewardMultiplier",
+      "section": "ServerSettings",
+      "group": "地图专属",
+      "label": "前哨印记奖励倍率",
+      "default": 1,
+      "help": "缩放失落之地前哨任务的印记奖励。",
+      "maps": [
+        "LostColony_WP"
+      ]
+    }
+  },
+  "texts": {
+    "valgueroMemorialEntries": {
+      "ini": "ValgueroMemorialEntries",
+      "section": "ShooterGameMode",
+      "group": "地图专属",
+      "label": "纪念碑玩家名单",
+      "default": null,
+      "help": "用英文分号分隔姓名，例如 Alice;Bob;。",
+      "maps": [
+        "Valguero_WP"
+      ]
+    },
+    "multiHomeAddress": {
+      "ini": "MultiHome",
+      "section": "SessionSettings",
+      "group": "网络与远程管理",
+      "label": "多网卡绑定 IP",
+      "default": null,
+      "help": "设置服务器监听的本机 IP，配合多网卡绑定开关使用。",
+      "format": "ip",
+      "asaUnverified": true
+    },
+    "motdMessage": {
+      "ini": "Message",
+      "section": "MessageOfTheDay",
+      "group": "登录公告",
+      "label": "登录公告正文",
+      "default": null,
+      "help": "玩家登录时显示的公告，支持换行。",
+      "format": "message"
+    },
+    "worldBossKingKaijuSpawnTime": {
+      "ini": "WorldBossKingKaijuSpawnTime",
+      "section": "ServerSettings",
+      "group": "地图专属",
+      "label": "游荡泰坦王生成时刻（UTC）",
+      "default": "19:00:00",
+      "help": "使用 UTC 时间，格式为 HH:MM 或 HH:MM:SS。",
+      "maps": [
+        "Extinction_WP"
+      ],
+      "format": "time"
+    }
+  }
+}

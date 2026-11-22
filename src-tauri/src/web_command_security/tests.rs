@@ -15,6 +15,7 @@ fn 影响实例状态和审计状态的命令归类为高风险() {
         "save_instance_config",
         "update_instance_mods",
         "install_or_update_instance",
+        "deploy_server_api",
         "start_instance",
         "stop_instance",
         "restart_instance",

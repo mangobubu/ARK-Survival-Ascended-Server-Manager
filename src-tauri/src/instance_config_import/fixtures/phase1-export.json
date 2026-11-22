@@ -1,0 +1,352 @@
+{
+  "schemaVersion": 1,
+  "exportedAt": "2026-11-22",
+  "instances": [
+    {
+      "instance": {
+        "id": "migration",
+        "name": "实例-migration",
+        "map": "The Island",
+        "mapCode": "TheIsland_WP",
+        "mode": "PvE",
+        "status": "stopped",
+        "gamePort": 7777,
+        "queryPort": 27015,
+        "players": 3,
+        "maxPlayers": 30,
+        "installPath": "D:/ASA/fixture",
+        "rconPort": 32330,
+        "clusterId": "cluster",
+        "description": "",
+        "pid": 12345,
+        "lastStartedAt": null,
+        "lastStoppedAt": null,
+        "serverVersion": "",
+        "versionState": "已安装/已更新",
+        "lastError": "旧错误",
+        "skipAutoUpdateOnStartOnce": false
+      },
+      "config": {
+        "adminLogging": false,
+        "adminPassword": "",
+        "allowAnyoneBabyImprintCuddle": true,
+        "allowBunkerModulesAboveGround": true,
+        "allowBunkerModulesInPreventionZones": true,
+        "allowBunkersInPreventionZones": true,
+        "allowCaveBuildingPvE": false,
+        "allowCaveBuildingPvP": true,
+        "allowCryoFridgeOnSaddle": true,
+        "allowDinoAIInsideBunkers": false,
+        "allowHideDamageSourceFromLogs": false,
+        "allowHitMarkers": true,
+        "allowMultipleAttachedC4": true,
+        "allowRaidDinoFeeding": false,
+        "allowUnlimitedRespecs": true,
+        "alwaysAllowStructurePickup": true,
+        "babyImprintAmountMultiplier": 10000,
+        "babyMatureSpeed": 100,
+        "clampItemSpoilingTimes": false,
+        "clampResourceHarvestDamage": true,
+        "cropGrowthSpeedMultiplier": 5,
+        "crossArkAllowForeignDinoDownloads": false,
+        "crosshair": true,
+        "cuddleInterval": 0.0001,
+        "difficulty": 5,
+        "disableCryopodEnemyCheck": true,
+        "disableCryopodFridgeRequirement": true,
+        "disableFriendlyFire": false,
+        "disableFriendlyFirePvP": false,
+        "disableImprintDinoBuff": false,
+        "disablePlacementCollision": false,
+        "eggHatchSpeed": 50,
+        "enableDiseases": true,
+        "enableExtraStructurePreventionVolumes": false,
+        "enablePvPGamma": false,
+        "fastDecayUnsnappedCoreStructures": true,
+        "fishingLootQualityMultiplier": 5,
+        "flyerCarry": true,
+        "forceAllStructureLocking": true,
+        "gamePort": 7777,
+        "globalVoiceChat": false,
+        "hardcore": false,
+        "harvestAmount": 10,
+        "itemStackOverrides": [
+          {
+            "ignoreMultiplier": true,
+            "itemClassString": "PrimalItem_Fixture1_C",
+            "maxItemQuantity": 1000
+          },
+          {
+            "ignoreMultiplier": true,
+            "itemClassString": "PrimalItem_Fixture2_C",
+            "maxItemQuantity": 1000
+          },
+          {
+            "ignoreMultiplier": true,
+            "itemClassString": "PrimalItem_Fixture3_C",
+            "maxItemQuantity": 1000
+          },
+          {
+            "ignoreMultiplier": true,
+            "itemClassString": "PrimalItem_Fixture4_C",
+            "maxItemQuantity": 5000
+          },
+          {
+            "ignoreMultiplier": true,
+            "itemClassString": "PrimalItem_Fixture5_C",
+            "maxItemQuantity": 1000
+          },
+          {
+            "ignoreMultiplier": true,
+            "itemClassString": "PrimalItem_Fixture6_C",
+            "maxItemQuantity": 100
+          },
+          {
+            "ignoreMultiplier": true,
+            "itemClassString": "PrimalItem_Fixture7_C",
+            "maxItemQuantity": 500
+          },
+          {
+            "ignoreMultiplier": true,
+            "itemClassString": "PrimalItem_Fixture8_C",
+            "maxItemQuantity": 1000
+          },
+          {
+            "ignoreMultiplier": true,
+            "itemClassString": "PrimalItem_Fixture9_C",
+            "maxItemQuantity": 1000
+          },
+          {
+            "ignoreMultiplier": true,
+            "itemClassString": "PrimalItem_Fixture10_C",
+            "maxItemQuantity": 1000
+          },
+          {
+            "ignoreMultiplier": true,
+            "itemClassString": "PrimalItem_Fixture11_C",
+            "maxItemQuantity": 1000
+          },
+          {
+            "ignoreMultiplier": true,
+            "itemClassString": "PrimalItem_Fixture12_C",
+            "maxItemQuantity": 1000
+          },
+          {
+            "ignoreMultiplier": true,
+            "itemClassString": "PrimalItem_Fixture13_C",
+            "maxItemQuantity": 1000
+          },
+          {
+            "ignoreMultiplier": true,
+            "itemClassString": "PrimalItem_Fixture14_C",
+            "maxItemQuantity": 1000
+          }
+        ],
+        "itemStackSizeMultiplier": 100,
+        "layEggIntervalMultiplier": 0.1,
+        "limitBunkersPerTribe": false,
+        "limitBunkersPerTribeNum": 100,
+        "matingInterval": 0.1,
+        "matingSpeedMultiplier": 10,
+        "maxAlliancesPerTribe": 10,
+        "maxPersonalTamedDinos": 4000,
+        "maxPlayers": 10,
+        "maxTamedDinos": 50000,
+        "maxTamedDinosSoftTameLimit": 5000,
+        "maxTamedDinosSoftTameLimitCountdown": 5000,
+        "maxTribeSize": 10,
+        "maxTribesPerAlliance": 10,
+        "minDistanceBetweenBunkers": 300,
+        "noTributeDownloads": false,
+        "nonPermanentDiseases": true,
+        "platformSaddleBuildAreaBoundsMultiplier": 10,
+        "platformStructureMultiplier": 10,
+        "playerDamageMultiplier": 2,
+        "playerFoodDrainMultiplier": 0.5,
+        "playerWaterDrainMultiplier": 0.5,
+        "preservedIni": {
+          "Game.ini": [
+            {
+              "entries": [
+                { "key": "MaxTribeLogs", "value": "400" },
+                { "key": "ValgueroMemorialEntries", "value": "" },
+                { "key": "EnableDinoStackingDetection", "value": "True" },
+                { "key": "DinoStackingCheckRadius", "value": "50.000000" },
+                { "key": "DinoStackingMaxOverlap", "value": "50" },
+                { "key": "DinoStackingChecksPerFrame", "value": "5" },
+                { "key": "bDisableLootCrates", "value": "False" },
+                { "key": "bIncreasePvPRespawnInterval", "value": "False" },
+                { "key": "PreventOfflinePvPConnectionInvincibleInterval", "value": "30" },
+                { "key": "bAutoPvETimer", "value": "False" },
+                { "key": "bPvEAllowTribeWar", "value": "True" },
+                { "key": "bPvEAllowTribeWarCancel", "value": "False" },
+                { "key": "bAllowCustomRecipes", "value": "True" },
+                { "key": "bUseCorpseLocator", "value": "True" },
+                { "key": "bAllowPlatformSaddleMultiFloors", "value": "True" },
+                { "key": "GlobalPoweredBatteryDurabilityDecreasePerSecond", "value": "3.000000" },
+                { "key": "bDisableGenesisMissions", "value": "False" },
+                { "key": "bDisableDefaultMapItemSets", "value": "False" },
+                { "key": "bDisableWorldBuffs", "value": "False" },
+                { "key": "bEnableWorldBuffScaling", "value": "False" },
+                { "key": "AdjustableMutagenSpawnDelayMultiplier", "value": "1.000000" },
+                { "key": "BaseHexagonRewardMultiplier", "value": "1.000000" },
+                { "key": "HexagonCostMultiplier", "value": "1.000000" },
+                { "key": "PlayerHarvestingDamageMultiplier", "value": "2.000000" },
+                { "key": "DinoHarvestingDamageMultiplier", "value": "3.200000" },
+                { "key": "bAllowUnclaimDinos", "value": "True" },
+                { "key": "PassiveTameIntervalMultiplier", "value": "0.100000" },
+                { "key": "PvPZoneStructureDamageMultiplier", "value": "6.000000" },
+                { "key": "bFlyerPlatformAllowUnalignedDinoBasing", "value": "True" },
+                { "key": "bPassiveDefensesDamageRiderlessDinos", "value": "True" },
+                { "key": "FastDecayInterval", "value": "43200" },
+                { "key": "bLimitTurretsInRange", "value": "False" },
+                { "key": "bHardLimitTurretsInRange", "value": "False" },
+                { "key": "bIgnoreStructuresPreventionVolumes", "value": "False" },
+                { "key": "bGenesisUseStructuresPreventionVolumes", "value": "False" },
+                { "key": "PerLevelStatsMultiplier_Player[0]", "value": "2.0" },
+                { "key": "PerLevelStatsMultiplier_Player[4]", "value": "3.0" },
+                { "key": "PerLevelStatsMultiplier_Player[5]", "value": "2.0" },
+                { "key": "PerLevelStatsMultiplier_Player[7]", "value": "3.0" },
+                { "key": "PerLevelStatsMultiplier_Player[10]", "value": "2.0" },
+                { "key": "PerLevelStatsMultiplier_Player[11]", "value": "10.0" }
+              ],
+              "section": "/script/shootergame.shootergamemode"
+            }
+          ],
+          "GameUserSettings.ini": [
+            {
+              "entries": [
+                { "key": "MultiHome", "value": "192.0.2.10" }
+              ],
+              "section": "SessionSettings"
+            },
+            {
+              "entries": [
+                { "key": "MultiHome", "value": "True" }
+              ],
+              "section": "MultiHome"
+            },
+            {
+              "entries": [
+                { "key": "AllowMultipleTamedUnicorns", "value": "True" },
+                { "key": "UnicornSpawnInterval", "value": "24" },
+                { "key": "EnableVolcano", "value": "True" },
+                { "key": "VolcanoInterval", "value": "1.000000" },
+                { "key": "VolcanoIntensity", "value": "1.000000" }
+              ],
+              "section": "Ragnarok"
+            },
+            {
+              "entries": [
+                { "key": "Message", "value": "" },
+                { "key": "Duration", "value": "20" }
+              ],
+              "section": "MessageOfTheDay"
+            },
+            {
+              "entries": [
+                { "key": "TribeLogDestroyedEnemyStructures", "value": "True" },
+                { "key": "PreventTemplateOnSaddle", "value": "False" },
+                { "key": "WorldBossKingKaijuSpawnTime", "value": "00:05" },
+                { "key": "YoungIceFoxDeathCooldown", "value": "3600.000000" },
+                { "key": "ArmadoggoDeathCooldown", "value": "3600.000000" },
+                { "key": "OutpostAllowMaxStructuresNearby", "value": "1" },
+                { "key": "CityOutpostAllowMaxStructuresNearby", "value": "1" },
+                { "key": "ForceGachaUnhappyInCaves", "value": "True" },
+                { "key": "bUseNewAIBehaviorTree", "value": "True" },
+                { "key": "ServerPerformanceMode", "value": "0" },
+                { "key": "MaxActiveActors", "value": "8000" },
+                { "key": "LimitBunkersPerTribeNum", "value": "100" },
+                { "key": "MinDistanceBetweenBunkers", "value": "300.000000" },
+                { "key": "CryoHospitalHoursToRegenHP", "value": "0.100000" },
+                { "key": "CryoHospitalHoursToRegenFood", "value": "0.100000" },
+                { "key": "CryoHospitalHoursToDrainTorpor", "value": "0.000100" },
+                { "key": "CryoHospitalMatingCooldownReduction", "value": "0.001000" },
+                { "key": "EnableDinoStackingDetection", "value": "True" },
+                { "key": "DinoStackingCheckRadius", "value": "50.000000" },
+                { "key": "DinoStackingMaxOverlap", "value": "50" },
+                { "key": "DinoStackingChecksPerFrame", "value": "5" },
+                { "key": "bFilterTribeNames", "value": "False" },
+                { "key": "bFilterCharacterNames", "value": "False" },
+                { "key": "bFilterChat", "value": "False" },
+                { "key": "AllowSharedConnections", "value": "True" },
+                { "key": "CrossARKAllowForeignDinoDownloads", "value": "False" },
+                { "key": "MaxGateFrameOnSaddles", "value": "20" },
+                { "key": "AllowTekSuitPowersInGenesis", "value": "False" },
+                { "key": "EnableCryoSicknessPVE", "value": "False" },
+                { "key": "MaxHexagonsPerCharacter", "value": "2000000000" },
+                { "key": "UseFjordurTraversalBuff", "value": "True" },
+                { "key": "alwaysNotifyPlayerLeft", "value": "True" },
+                { "key": "DisablePvEGamma", "value": "True" },
+                { "key": "AutoDestroyDecayedDinos", "value": "True" },
+                { "key": "PersonalTamedDinosSaddleStructureCost", "value": "20000" },
+                { "key": "UseOptimizedHarvestingHealth", "value": "True" },
+                { "key": "PvPStructureDecay", "value": "False" },
+                { "key": "MaxPlatformSaddleStructureLimit", "value": "65535" },
+                { "key": "OverrideStructurePlatformPrevention", "value": "True" },
+                { "key": "OnlyAutoDestroyCoreStructures", "value": "False" },
+                { "key": "OnlyDecayUnsnappedCoreStructures", "value": "True" },
+                { "key": "DestroyUnconnectedWaterPipes", "value": "True" },
+                { "key": "IgnoreLimitMaxStructuresInRangeTypeFlag", "value": "True" },
+                { "key": "AllowIntegratedSPlusStructures", "value": "True" },
+                { "key": "NeedsPowerToActivateAquaticCompartments", "value": "True" },
+                { "key": "StartTimeHour", "value": "-1" },
+                { "key": "StructurePreventResourceRadiusMultiplier", "value": "1" },
+                { "key": "OverrideSecondsUntilBuriedTreasureAutoReveals", "value": "1209600" },
+                { "key": "ImplantSuicideCD", "value": "28800" },
+                { "key": "OutpostSigilRewardMultiplier", "value": "1" },
+                { "key": "ElementalIslandShutdownFrequencyMultiplier", "value": "1" },
+                { "key": "LimitBunkersPerTribe", "value": "False" },
+                { "key": "AllowDinoAIInsideBunkers", "value": "False" },
+                { "key": "AllowBunkerModulesAboveGround", "value": "True" },
+                { "key": "AllowBunkersInPreventionZones", "value": "True" },
+                { "key": "AllowBunkerModulesInPreventionZones", "value": "True" }
+              ],
+              "section": "ServerSettings"
+            }
+          ]
+        },
+        "preventDownloadDinos": false,
+        "preventDownloadItems": false,
+        "preventDownloadSurvivors": false,
+        "preventOfflinePvP": true,
+        "preventOfflinePvPInterval": 900,
+        "preventSpawnAnimations": true,
+        "preventUploadDinos": false,
+        "preventUploadItems": false,
+        "preventUploadSurvivors": false,
+        "proximityChat": true,
+        "pve": true,
+        "pveDinoDecay": true,
+        "pveStructureDecay": false,
+        "pvpDinoDecay": false,
+        "queryPort": 27015,
+        "randomSupplyCratePoints": false,
+        "rconBufferSize": 600,
+        "rconEnabled": true,
+        "rconPort": 32330,
+        "saveInterval": 15,
+        "serverForceNoHud": false,
+        "serverPassword": "",
+        "sessionName": "ASA fixture",
+        "showFloatingDamageText": true,
+        "showMapPlayer": true,
+        "showPlayerJoinNotifications": true,
+        "spectatorPassword": "",
+        "structureDamageRepairCooldown": 180,
+        "structureLimit": 50000,
+        "structurePickupHoldDuration": 0.5,
+        "structurePickupTimeAfterPlacement": 30,
+        "supplyCrateLootQualityMultiplier": 5,
+        "tamingSpeed": 50,
+        "thirdPerson": true,
+        "tribeAlliances": true,
+        "tribeNameChangeCooldown": 15,
+        "useDinoLevelUpAnimations": true,
+        "visibility": "public",
+        "xpMultiplier": 10
+      },
+      "mods": []
+    }
+  ]
+}

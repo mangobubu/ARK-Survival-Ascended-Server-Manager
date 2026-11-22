@@ -20,6 +20,7 @@ const SettingsWindow = lazy(() => import('./SettingsWindow'))
 const isSettingsWindow = new URLSearchParams(window.location.search).get('window') === 'settings'
 const isAddInstanceWindow = new URLSearchParams(window.location.search).get('window') === 'add-instance'
 const isRconWindow = new URLSearchParams(window.location.search).get('window') === 'rcon'
+document.documentElement.classList.toggle('desktop-runtime', isTauriRuntime())
 document.documentElement.classList.toggle('settings-document', isSettingsWindow)
 document.documentElement.classList.toggle('child-window-document', isSettingsWindow || isAddInstanceWindow || isRconWindow)
 
@@ -143,6 +144,7 @@ function Root() {
           colorBgContainer: isDark ? '#06131f' : '#ffffff',
         },
         Select: { selectorBg: isDark ? '#06131f' : '#ffffff' },
+        Splitter: { splitTriggerSize: 12, splitBarDraggableSize: 32 },
         Tabs: {
           itemColor: isDark ? '#91a4b5' : '#5f7080',
           itemSelectedColor: '#10b8ff',

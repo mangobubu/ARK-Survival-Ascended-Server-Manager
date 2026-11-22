@@ -1,0 +1,13 @@
+[
+  { "name": "The Island", "zhName": "孤岛", "code": "TheIsland_WP", "glyph": "◆" },
+  { "name": "Scorched Earth", "zhName": "焦土", "code": "ScorchedEarth_WP", "glyph": "✣" },
+  { "name": "The Center", "zhName": "中心岛", "code": "TheCenter_WP", "glyph": "✦" },
+  { "name": "Aberration", "zhName": "畸变", "code": "Aberration_WP", "glyph": "◇" },
+  { "name": "Extinction", "zhName": "灭绝", "code": "Extinction_WP", "glyph": "⬡" },
+  { "name": "Astraeos", "zhName": "繁星", "code": "Astraeos_WP", "glyph": "✧" },
+  { "name": "Ragnarok", "zhName": "仙境", "code": "Ragnarok_WP", "glyph": "ᛉ" },
+  { "name": "Valguero", "zhName": "瓦尔盖罗", "code": "Valguero_WP", "glyph": "△" },
+  { "name": "Lost Colony", "zhName": "失落之地", "code": "LostColony_WP", "glyph": "◈" },
+  { "name": "Genesis: Part 1", "zhName": "创世纪1", "code": "Genesis_WP", "glyph": "◎" },
+  { "name": "Club ARK", "zhName": "方舟俱乐部", "code": "BobsMissions_WP", "glyph": "◆", "requiredMod": "1005639" }
+]

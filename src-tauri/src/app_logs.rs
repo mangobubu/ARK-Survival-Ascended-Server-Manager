@@ -24,17 +24,38 @@ pub(crate) fn recover_stale_update_statuses(data: &mut ManagerData) -> bool {
 
     let changed = !recovered_instances.is_empty();
     for instance_name in recovered_instances {
-        push_log_line(
+        push_update_status_logs(
             data,
-            LogSource::Application,
-            None,
             &instance_name,
             "warn",
-            "检测到上次安装/更新在管理器关闭前中断，已自动恢复为已停止；如需继续安装/校验，请重新执行安装/更新。",
+            "服务端安装/更新已停止",
+            Some(
+                "上次安装/更新在管理器关闭前中断，已自动恢复为已停止。如需继续，请重新执行安装/更新。",
+            ),
         );
     }
 
     changed
+}
+
+pub(crate) fn push_update_status_logs(
+    data: &mut ManagerData,
+    instance: &str,
+    level: &str,
+    summary: &str,
+    detail: Option<&str>,
+) -> [LogLine; 2] {
+    let application = push_log_line(data, LogSource::Application, None, instance, level, summary);
+    let message = detail.map(|detail| format!("{summary}：{detail}"));
+    let console = push_log_line(
+        data,
+        LogSource::Server,
+        Some(ServerLogKind::Console),
+        instance,
+        level,
+        message.as_deref().unwrap_or(summary),
+    );
+    [application, console]
 }
 
 pub(crate) fn push_log_line(

@@ -1,7 +1,5 @@
 use crate::{
-    ark_config_game_user_settings::render_game_user_settings,
-    ark_config_ini::{render_engine_ini, render_game_ini},
-    ark_config_ini_merge::merge_ini_file,
+    ark_config_disk::{IniBackups, apply_files},
     ark_config_launch,
     models::{ModItem, ServerInstance},
 };
@@ -13,6 +11,8 @@ use std::{
 
 #[derive(Debug)]
 pub struct AppliedConfig {
+    pub config: Value,
+    pub(crate) backups: IniBackups,
     pub config_dir: PathBuf,
     pub game_user_settings_path: PathBuf,
     pub game_ini_path: PathBuf,
@@ -20,60 +20,31 @@ pub struct AppliedConfig {
     pub launch_arguments: Vec<String>,
 }
 
-pub fn validate_visibility_access(config: &Value) -> Result<(), String> {
-    crate::ark_config_values::validate_visibility_access(config)
-}
-
 pub fn apply_instance_config(
     instance: &ServerInstance,
     config: &Value,
     mods: &[ModItem],
 ) -> Result<AppliedConfig, String> {
-    validate_visibility_access(config)?;
+    apply_with_previous(instance, config, mods, None)
+}
 
+pub(crate) fn apply_with_previous(
+    instance: &ServerInstance,
+    config: &Value,
+    mods: &[ModItem],
+    previous: Option<&Value>,
+) -> Result<AppliedConfig, String> {
     let config_dir = config_dir(instance);
     fs::create_dir_all(&config_dir)
-        .map_err(|error| format!("无法创建 ARK 配置目录 {}：{error}", config_dir.display()))?;
-
+        .map_err(|e| format!("无法创建 ARK 配置目录 {}：{e}", config_dir.display()))?;
     let game_user_settings_path = config_dir.join("GameUserSettings.ini");
     let game_ini_path = config_dir.join("Game.ini");
     let engine_ini_path = config_dir.join("Engine.ini");
-    merge_ini_file(
-        &game_user_settings_path,
-        &render_game_user_settings(instance, config, mods),
-        &[
-            ("ServerSettings", "CrossARKAllowForeignDinoDownloads"),
-            ("ServerSettings", "LimitBunkersPerTribe"),
-            ("ServerSettings", "AllowBunkersInPreventionZones"),
-            ("ServerSettings", "AllowRidingDinosInsideBunkers"),
-            ("ServerSettings", "AllowBunkerModulesAboveGround"),
-            ("ServerSettings", "AllowDinoAIInsideBunkers"),
-            ("ServerSettings", "AllowBunkerModulesInPreventionZones"),
-            ("ServerSettings", "LimitBunkersPerTribeNum"),
-            ("ServerSettings", "MinDistanceBetweenBunkers"),
-            ("ServerSettings", "EnemyAccessBunkerHPThreshold"),
-            ("ServerSettings", "BunkerUnderHPThresholdDmgMultiplier"),
-        ],
-    )
-    .map_err(|error| {
-        format!(
-            "无法写入 GameUserSettings.ini {}：{error}",
-            game_user_settings_path.display()
-        )
-    })?;
-    merge_ini_file(
-        &game_ini_path,
-        &render_game_ini(config),
-        &[(
-            "/Script/ShooterGame.ShooterGameMode",
-            "ConfigOverrideItemMaxQuantity",
-        )],
-    )
-    .map_err(|error| format!("无法写入 Game.ini {}：{error}", game_ini_path.display()))?;
-    merge_ini_file(&engine_ini_path, &render_engine_ini(config), &[])
-        .map_err(|error| format!("无法写入 Engine.ini {}：{error}", engine_ini_path.display()))?;
+    let (saved, backups) = apply_files(&config_dir, instance, config, mods, previous)?;
 
     Ok(AppliedConfig {
+        config: saved,
+        backups,
         config_dir,
         game_user_settings_path,
         game_ini_path,
@@ -96,17 +67,15 @@ pub fn saved_dir(instance: &ServerInstance) -> PathBuf {
         .join("Saved")
 }
 
+pub(crate) fn server_binary_dir(root: &Path) -> PathBuf {
+    root.join("ShooterGame").join("Binaries").join("Win64")
+}
+
 pub fn server_executable(instance: &ServerInstance) -> Option<PathBuf> {
-    let root = Path::new(&instance.install_path);
+    let dir = server_binary_dir(Path::new(&instance.install_path));
     [
-        root.join("ShooterGame")
-            .join("Binaries")
-            .join("Win64")
-            .join("ArkAscendedServer.exe"),
-        root.join("ShooterGame")
-            .join("Binaries")
-            .join("Win64")
-            .join("ShooterGameServer.exe"),
+        dir.join("ArkAscendedServer.exe"),
+        dir.join("ShooterGameServer.exe"),
     ]
     .into_iter()
     .find(|path| path.is_file())

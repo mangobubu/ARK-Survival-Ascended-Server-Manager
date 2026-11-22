@@ -1,3 +1,7 @@
+mod output;
+
+pub(crate) use output::{OutputLines, read_output_lines};
+
 #[cfg(windows)]
 use std::{
     path::{Path, PathBuf},
@@ -21,6 +25,19 @@ use windows_sys::Win32::System::Threading::{
 
 #[cfg(windows)]
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[cfg(windows)]
+pub(crate) fn steamcmd_command(executable: &Path, directory: &Path) -> Command {
+    let mut command = Command::new(executable);
+    command
+        .current_dir(directory)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    command
+}
 
 #[cfg(windows)]
 const STILL_ACTIVE_PROCESS_EXIT_CODE: u32 = 259;

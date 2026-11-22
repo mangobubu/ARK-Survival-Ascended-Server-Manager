@@ -98,9 +98,34 @@ pub(crate) fn export_instances_for_transfer(
 fn redact_sensitive_config(value: &mut Value) {
     match value {
         Value::Object(map) => {
+            if map
+                .get("key")
+                .and_then(Value::as_str)
+                .is_some_and(is_sensitive_export_key)
+                && map.contains_key("value")
+            {
+                map.insert("value".to_owned(), Value::String(String::new()));
+            }
             for (key, value) in map.iter_mut() {
                 if is_sensitive_export_key(key) {
                     *value = Value::String(String::new());
+                } else if matches!(
+                    key.as_str(),
+                    "customServerSettings" | "customGameIniSettings" | "customEngineIniSettings"
+                ) {
+                    if let Some(text) = value.as_str() {
+                        let clean = text
+                            .lines()
+                            .map(|line| match line.split_once('=') {
+                                Some((name, _)) if is_sensitive_export_key(name) => {
+                                    format!("{name}=")
+                                }
+                                _ => line.to_owned(),
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        *value = Value::String(clean);
+                    }
                 } else {
                     redact_sensitive_config(value);
                 }
@@ -139,9 +164,16 @@ pub(crate) fn import_instances_from_content(
     import_document(runtime, document)
 }
 
-fn import_document(runtime: &AppRuntime, document: ExportDocument) -> Result<ImportResult, String> {
+fn import_document(
+    runtime: &AppRuntime,
+    mut document: ExportDocument,
+) -> Result<ImportResult, String> {
     if document.schema_version != 1 {
         return Err(format!("不支持的导入文件版本：{}", document.schema_version));
+    }
+
+    for bundle in &mut document.instances {
+        crate::ark_config_ini::overrides::upgrade(&mut bundle.config)?;
     }
 
     let (imported_instances, skipped_instances) =
@@ -156,6 +188,20 @@ fn import_document(runtime: &AppRuntime, document: ExportDocument) -> Result<Imp
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn 原始_ini_和手填配置在导出时同样脱敏() {
+        let mut config = json!({"customServerSettings":"+ServerAdminPassword=fixture-sensitive\nOther=123",
+            "preservedIni":{"Game.ini":[{"section":"Mod","entries":[{"key":".API_Token","value":"fixture-sensitive"},{"key":"Count","value":"3"}]}]},
+            "ServerPassword":"fixture-sensitive","spectatorPassword":"fixture-sensitive"});
+        redact_sensitive_config(&mut config);
+        assert!(!config.to_string().contains("fixture-sensitive"));
+        assert!(config.to_string().contains("Other=123"));
+        assert_eq!(
+            config["preservedIni"]["Game.ini"][0]["entries"][1]["value"],
+            "3"
+        );
+    }
 
     #[test]
     fn 拒绝不存在的导入文件() {

@@ -72,7 +72,7 @@ export function LogConsole({
           {clearButton}
         </div>
       ) : clearButton}
-      <div className={`log-console${showInstance ? '' : ' log-console--server'}`} ref={consoleRef}>
+      <div className={`log-console themed-scrollbar${showInstance ? '' : ' log-console--server'}`} ref={consoleRef}>
         {lines.length === 0 ? <div className="empty-log">{emptyText}</div> : lines.map((line) => (
           <div className={`log-line log-line--${line.level}`} key={line.id}>
             <span>[{line.time}]</span>{showInstance && <b title={line.instance}>[{line.instance}]</b>}<span>{line.message}</span>

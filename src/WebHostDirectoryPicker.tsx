@@ -14,6 +14,7 @@ import type { HostDirectoryListing } from './types'
 const { Text } = Typography
 
 interface WebHostDirectoryPickerProps {
+  purpose?: 'server' | 'cluster'
   open: boolean
   initialPath: string
   choosing: boolean
@@ -29,6 +30,7 @@ function formatEntryMeta(entry: HostDirectoryListing['entries'][number]) {
 }
 
 export default function WebHostDirectoryPicker({
+  purpose = 'server',
   open,
   initialPath,
   choosing,
@@ -70,12 +72,12 @@ export default function WebHostDirectoryPicker({
       onCancel={onCancel}
       onOk={() => listing && onChoose(listing.currentPath)}
       open={open}
-      title="选择运行主机上的 ASA 服务端文件夹"
+      title={purpose === 'cluster' ? '选择集群共享目录' : '选择运行主机上的 ASA 服务端文件夹'}
       width={760}
       confirmLoading={choosing}
     >
       <div className="web-host-directory-picker__intro">
-        浏览的是运行 Web 管理服务的主机目录，目录范围限定在服务器存储目录内；选择后会自动读取 ASA 配置文件并回填表单。
+        浏览范围为运行 Web 管理服务的主机上的服务器存储目录。{purpose === 'server' && '选择文件夹后会读取 ASA 配置并回填表单。'}
       </div>
 
       <div className="web-host-directory-picker__toolbar">
@@ -83,7 +85,7 @@ export default function WebHostDirectoryPicker({
         <Space.Compact>
           <Button
             aria-label="返回服务器存储根目录"
-            disabled={!rootPath || loading || choosing}
+            disabled={loading || choosing || currentPath === rootPath}
             icon={<HomeOutlined />}
             onClick={() => void loadDirectory(rootPath)}
           />

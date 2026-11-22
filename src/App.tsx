@@ -15,7 +15,7 @@ import {
 } from '@ant-design/icons'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { open } from '@tauri-apps/plugin-dialog'
-import { Button, Empty, message, Modal, Space, Typography } from 'antd'
+import { Button, Empty, message, Modal, Space, Splitter, Typography } from 'antd'
 import type { MenuProps } from 'antd'
 import { defaultConfig } from './data'
 import {
@@ -53,6 +53,7 @@ import {
   clearScopedLogs,
   createBackup,
   deleteInstance as deleteInstanceCommand,
+  deployServerApi,
   exportCluster,
   exportInstanceConfig,
   getInstanceConfig,
@@ -118,6 +119,8 @@ export default function App() {
   const [mods, setMods] = useState<ModItem[]>([])
   const [logs, setLogs] = useState<LogLine[]>([])
   const [dirty, setDirty] = useState(false)
+  const savedConfigRef = useRef<Partial<ServerConfig>>({})
+  const savedModsRef = useRef<ModItem[]>([])
   const [globalSettings, setGlobalSettings] = useState<GlobalSettings>(loadGlobalSettings)
   const childWindowBackgroundColor = currentWindowBackgroundColor(globalSettings.theme)
   const [initialDataReady, setInitialDataReady] = useState(false)
@@ -141,7 +144,7 @@ export default function App() {
   const applyConfirmationOpenRef = useRef(false)
   const statusPollInFlightRef = useRef(false)
   const startupAutoUpdateRanRef = useRef(false)
-  const steamCmdProgressSamplesRef = useRef<Record<string, { downloadedBytes: number; timestamp: number }>>({})
+  const steamCmdProgressSamplesRef = useRef<Record<string, { downloadedBytes: number; lineId: number }>>({})
   const [messageApi, contextHolder] = message.useMessage()
   const [modal, modalContext] = Modal.useModal()
 
@@ -165,13 +168,13 @@ export default function App() {
     })
     return grouped
   }, [instances, logs])
-  const activeLogLineCount = useMemo(() => {
-    if (activeLogTab === APPLICATION_LOG_TAB_KEY) return applicationLogs.length
+  const latestActiveLogId = useMemo(() => {
+    if (activeLogTab === APPLICATION_LOG_TAB_KEY) return applicationLogs.at(-1)?.id
     const activeInstance = instances.find((item) => item.id === activeLogTab)
     if (!activeInstance) return 0
     const activeLogs = serverLogsByInstanceName.get(activeInstance.name)
-    return (activeLogs?.console.length ?? 0) + (activeLogs?.file.length ?? 0)
-  }, [activeLogTab, applicationLogs.length, instances, serverLogsByInstanceName])
+    return Math.max(activeLogs?.console.at(-1)?.id ?? 0, activeLogs?.file.at(-1)?.id ?? 0)
+  }, [activeLogTab, applicationLogs, instances, serverLogsByInstanceName])
   const handleClearApplicationLogs = useCallback(async () => {
     const scope: LogClearScope = { source: 'application' }
     try {
@@ -299,21 +302,23 @@ export default function App() {
     if (!parsed) return
 
     const instance = instancesRef.current.find((item) => item.name === line.instance)
-    if (!instance) return
+    if (instance?.status !== 'updating') return
 
-    const now = Date.now()
     const previous = steamCmdProgressSamplesRef.current[instance.id]
-    const elapsedSeconds = previous ? (now - previous.timestamp) / 1000 : 0
+    // 轮询会重放实时通道已经收到的日志，后端的毫秒日志 ID 可用来去重和计算间隔。
+    if (previous && line.id <= previous.lineId) return
+    const elapsedSeconds = previous ? (line.id - previous.lineId) / 1000 : 0
     const bytesPerSecond = previous && elapsedSeconds > 0 && parsed.downloadedBytes >= previous.downloadedBytes
       ? Math.round((parsed.downloadedBytes - previous.downloadedBytes) / elapsedSeconds)
       : 0
 
     steamCmdProgressSamplesRef.current[instance.id] = {
       downloadedBytes: parsed.downloadedBytes,
-      timestamp: now,
+      lineId: line.id,
     }
 
     setJobProgress((current) => {
+      if (current[instance.id]?.phase === 'deployingApi') return current
       const next: JobProgress = {
         jobId: `steamcmd-log-${line.id}`,
         instanceId: instance.id,
@@ -355,6 +360,8 @@ export default function App() {
     ])
     if (selectedIdRef.current !== instanceId) return
     configRevisionRef.current += 1
+    savedConfigRef.current = loadedConfig
+    savedModsRef.current = loadedMods
     setConfig(enforceRequiredRconConfig({ ...defaultConfig, ...loadedConfig }))
     setMods(loadedMods)
     setDirty(false)
@@ -369,10 +376,10 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = subscribeGlobalSettings(setGlobalSettings)
     void Promise.all([
-      loadGlobalSettingsFromBackend(),
+      loadGlobalSettingsFromBackend().then(setGlobalSettings),
       loadInstances(),
       refreshLogs(),
-    ]).then(([settings]) => setGlobalSettings(settings)).catch((error) => {
+    ]).catch((error) => {
       messageApi.error(`初始化管理器状态失败：${String(error)}`)
     }).finally(() => {
       setInitialDataReady(true)
@@ -396,7 +403,7 @@ export default function App() {
         consoleElement.scrollTop = consoleElement.scrollHeight
       }
     })
-  }, [activeLogLineCount, activeLogTab, autoScrollLogs])
+  }, [latestActiveLogId, activeLogTab, autoScrollLogs])
 
   useEffect(() => {
     let disposed = false
@@ -456,6 +463,8 @@ export default function App() {
         return
       }
       configRevisionRef.current += 1
+      savedConfigRef.current = payload.config
+      savedModsRef.current = payload.mods
       setConfig(enforceRequiredRconConfig({ ...defaultConfig, ...payload.config }))
       setMods(payload.mods)
       setDirty(false)
@@ -605,6 +614,18 @@ export default function App() {
     })
   }, [globalSettings.autoUpdateOnStart, globalSettings.steamCmdPath, initialDataReady, messageApi, replaceInstance])
 
+  const deployApi = async (item: ServerInstance) => {
+    const key = `deploy-api-${item.id}`
+    messageApi.open({ key, type: 'loading', content: `${item.name} 正在检查并部署 ASA Server API…`, duration: 0 })
+    try {
+      const result = await deployServerApi(item.id)
+      messageApi.open({ key, type: 'success', content: `${item.name}：${result}` })
+    } catch (error) {
+      const detail = String(error)
+      messageApi.open({ key, type: detail.includes('取消') ? 'info' : 'error', content: `${item.name}：${detail}` })
+    }
+  }
+
   const startInstance = async (item: ServerInstance) => {
     try {
       const updated = await startInstanceCommand(item.id)
@@ -630,7 +651,7 @@ export default function App() {
       title: isUpdating ? `取消 ${item.name} 的安装/更新？` : `停止 ${item.name}？`,
       icon: <ExclamationCircleFilled />,
       content: isUpdating
-        ? '管理器将结束当前 SteamCMD 更新进程树，并把实例状态恢复为已停止。'
+        ? '管理器将取消当前安装或更新任务，并把实例状态恢复为已停止。'
         : '管理器将优先通过 RCON 保存世界，再停止服务端进程。',
       okText: isUpdating ? '取消更新' : '保存并停止',
       cancelText: '取消',
@@ -690,6 +711,16 @@ export default function App() {
     }
   }
 
+  const refreshSavedDraft = async (id: string, revision: number, submittedMods: ModItem[]) => {
+    const stored = await getInstanceConfig(id)
+    if (selectedIdRef.current !== id) return
+    savedConfigRef.current = stored
+    savedModsRef.current = submittedMods
+    if (configRevisionRef.current !== revision) return
+    setConfig(enforceRequiredRconConfig({ ...defaultConfig, ...stored }))
+    setDirty(false)
+  }
+
   const saveConfig = async () => {
     if (!selected) return
     if (configOperationRef.current || applyConfirmationOpenRef.current) {
@@ -709,10 +740,7 @@ export default function App() {
     try {
       const updated = await saveInstanceConfig(targetInstanceId, nextConfig, mods)
       replaceInstance(updated)
-      if (selectedIdRef.current === targetInstanceId && configRevisionRef.current === submittedRevision) {
-        setConfig(nextConfig)
-        setDirty(false)
-      }
+      await refreshSavedDraft(targetInstanceId, submittedRevision, mods)
       await refreshLogsAfterConfigOperation()
       messageApi.success('实例配置已保存并写入文件')
     } catch (error) {
@@ -767,10 +795,7 @@ export default function App() {
         try {
           const updated = await applyInstanceConfig(targetInstance.id, nextConfig, mods)
           replaceInstance(updated)
-          if (selectedIdRef.current === targetInstance.id && configRevisionRef.current === submittedRevision) {
-            setConfig(nextConfig)
-            setDirty(false)
-          }
+          await refreshSavedDraft(targetInstance.id, submittedRevision, mods)
           await refreshLogsAfterConfigOperation()
           messageApi.success(targetInstance.status === 'running' ? '配置已保存，旧实例已停止并开始重新启动' : '配置已保存，实例已开始启动')
         } catch (error) {
@@ -817,7 +842,6 @@ export default function App() {
         window: 'add-instance',
         index: String(nextIndex),
         gamePort: String((lastInstance?.gamePort ?? 7857) + 10),
-        queryPort: String((lastInstance?.queryPort ?? 27095) + 10),
         rconPort: String((lastInstance?.rconPort ?? 32330) + 10),
         serverRoot: globalSettings.serverStoragePath,
       })
@@ -840,11 +864,9 @@ export default function App() {
         height: 690,
         minWidth: 720,
         minHeight: 640,
-        maxWidth: 760,
-        maxHeight: 690,
+        preventOverflow: true,
         center: true,
-        resizable: false,
-        maximizable: false,
+        resizable: true,
         parent: MAIN_WINDOW_LABEL,
         backgroundColor: childWindowBackgroundColor,
       })
@@ -1141,9 +1163,9 @@ export default function App() {
   return (
     <div className="app-shell">
       {contextHolder}{modalContext}
-      <header className="topbar">
+      <header className="topbar" data-tauri-drag-region="deep">
         <Logo />
-        <div className="topbar__actions">
+        <div className="topbar__actions" data-tauri-drag-region="false">
           <Button icon={<PlayCircleFilled />} disabled={selectedRows.length === 0} onClick={() => void runForSelected((item) => startInstance(item))}>启动所选</Button>
           <Button danger icon={<StopFilled />} disabled={selectedRows.length === 0} onClick={() => void runForSelected((item) => stopInstance(item))}>停止所选</Button>
           <Button icon={<SaveOutlined />} loading={savingConfig} disabled={!selected || configOperationBusy || applyConfirmationOpen} onClick={() => void saveConfig()}>保存配置</Button>
@@ -1165,10 +1187,11 @@ export default function App() {
           <StatCard icon={<TeamOutlined />} label="总玩家数" value={`${totalPlayers} / ${playerCapacity}`} suffix="" />
         </section>
 
-        <div className="main-grid">
-          <div className="left-column">
+        <Splitter className="workspace-splitter">
+          <Splitter.Panel className="left-column" defaultSize="75%" min="40%">
             <InstanceTable
               instances={instances}
+              language={globalSettings.language}
               selectedId={selectedId}
               selectedRows={selectedRows}
               jobProgress={jobProgress}
@@ -1180,6 +1203,7 @@ export default function App() {
               onStartInstance={(item) => void startInstance(item)}
               onStopInstance={stopInstance}
               onInstallInstance={(item) => void installInstance(item)}
+              onDeployApi={(item) => void deployApi(item)}
               onCreateBackup={createInstanceBackupFromTable}
               onOpenDirectory={openInstanceDirectoryFromTable}
               onOpenRcon={(item) => void openRconWindow(item)}
@@ -1194,32 +1218,43 @@ export default function App() {
               onAutoScrollLogsChange={setAutoScrollLogs}
               onClearAllLogs={() => void handleClearAllLogs()}
             />
-          </div>
+          </Splitter.Panel>
 
-          {selected ? (
-            <Suspense fallback={<PanelLoading />}>
-              <ConfigPanel
-                instance={selected}
-                config={config}
-                mods={mods}
-                dirty={dirty}
-                language={globalSettings.language}
-                onConfigChange={updateConfig}
-                onModsChange={handleModsChange}
-                onSave={() => void saveConfig()}
-                onApply={applyConfig}
-                onCheckModUpdates={() => void handleCheckModUpdates()}
-                checkingMods={checkingMods}
-                configOperation={configOperation?.instanceId === selected.id ? configOperation.kind : null}
-                actionsDisabled={configOperationBusy || applyConfirmationOpen || selectedLifecycleBusy}
-              />
-            </Suspense>
-          ) : (
-            <section className="surface config-panel">
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="创建或导入服务器实例后即可编辑真实配置" />
-            </section>
-          )}
-        </div>
+          <Splitter.Panel className="config-column" min="20%">
+            {selected ? (
+              <Suspense fallback={<PanelLoading />}>
+                <ConfigPanel
+                  instance={selected}
+                  config={config}
+                  mods={mods}
+                  dirty={dirty}
+                  baseline={savedConfigRef.current}
+                  savedMods={savedModsRef.current}
+                  onAdopt={(adopted, adoptedMods) => {
+                    configRevisionRef.current += 1
+                    setConfig(enforceRequiredRconConfig(adopted))
+                    setMods(adoptedMods)
+                    setDirty(true)
+                  }}
+                  language={globalSettings.language}
+                  curseforgeApiKeyConfigured={globalSettings.curseforgeApiKeyConfigured}
+                  onConfigChange={updateConfig}
+                  onModsChange={handleModsChange}
+                  onSave={() => void saveConfig()}
+                  onApply={applyConfig}
+                  onCheckModUpdates={() => void handleCheckModUpdates()}
+                  checkingMods={checkingMods}
+                  configOperation={configOperation?.instanceId === selected.id ? configOperation.kind : null}
+                  actionsDisabled={configOperationBusy || applyConfirmationOpen || selectedLifecycleBusy}
+                />
+              </Suspense>
+            ) : (
+              <section className="surface config-panel">
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="创建或导入服务器实例后即可编辑真实配置" />
+              </section>
+            )}
+          </Splitter.Panel>
+        </Splitter>
 
         <QuickActions
           instancesCount={instances.length}

@@ -4,11 +4,6 @@ use super::{DefaultValue, Target, default};
 
 pub(super) const DEFAULTS: &[AsaConfigDefault] = &[
     default(
-        "visibility",
-        DefaultValue::Text("public"),
-        Target::ManagerOnly,
-    ),
-    default(
         "crossTransfer",
         DefaultValue::Bool(true),
         Target::GameUserSettingsServerSettings,

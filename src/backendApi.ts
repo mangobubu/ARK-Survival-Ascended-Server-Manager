@@ -20,8 +20,8 @@ import type {
   ServerConfig,
   ServerInstance,
   SteamCmdCheck,
+  SteamCmdInstallEvent,
   SteamCmdInstallResult,
-  SteamCmdProgress,
   WebAcmeCertificateStatus,
   WebSecurityBanRecord,
   WebSecurityUnbanResult,
@@ -197,10 +197,10 @@ export const unbanWebSecurityIp = (ip: string) => invokeCommand<WebSecurityUnban
 
 export const checkSteamCmd = (path: string) => invokeCommand<SteamCmdCheck>('check_steamcmd', { path })
 
-export const installSteamCmd = (parentPath: string, onProgress: (progress: SteamCmdProgress) => void) => {
+export const installSteamCmd = (parentPath: string, onEvent: (event: SteamCmdInstallEvent) => void) => {
   if (isTauriRuntime()) {
-    const progress = new Channel<SteamCmdProgress>()
-    progress.onmessage = onProgress
+    const progress = new Channel<SteamCmdInstallEvent>()
+    progress.onmessage = onEvent
     return invoke<SteamCmdInstallResult>('install_steamcmd', { parentPath, progress })
   }
   return invokeCommand<SteamCmdInstallResult>('install_steamcmd', { parentPath })
@@ -248,6 +248,8 @@ export const installOrUpdateInstance = (instanceId: string, onProgress: (progres
 }
 
 export const startInstance = (instanceId: string) => invokeCommand<ServerInstance>('start_instance', { instanceId })
+
+export const deployServerApi = (instanceId: string) => invokeCommand<string>('deploy_server_api', { instanceId })
 
 export const stopInstance = (instanceId: string) => invokeCommand<ServerInstance>('stop_instance', { instanceId })
 

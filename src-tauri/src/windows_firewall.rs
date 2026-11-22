@@ -25,19 +25,14 @@ pub(crate) fn ensure_instance_firewall_rules(
             instance.game_port,
         ),
         FirewallRuleSpec::new(
-            format!("ASA Server Manager - Instance {} - Query UDP", instance.id),
-            format!("实例「{}」查询端口", instance.name),
-            "UDP",
-            instance.query_port,
-        ),
-        FirewallRuleSpec::new(
             format!("ASA Server Manager - Instance {} - RCON TCP", instance.id),
             format!("实例「{}」RCON 端口", instance.name),
             "TCP",
             instance.rcon_port,
         ),
     ];
-    ensure_rule_specs(&specs)?;
+    let legacy_query_rule = format!("ASA Server Manager - Instance {} - Query UDP", instance.id);
+    ensure_rule_specs(&specs, Some(&legacy_query_rule))?;
     Ok(summarize_rules(&specs))
 }
 
@@ -61,7 +56,7 @@ pub(crate) fn ensure_web_firewall_rules(
             settings.web_reverse_proxy_port,
         ));
     }
-    ensure_rule_specs(&specs)?;
+    ensure_rule_specs(&specs, None)?;
     Ok(summarize_rules(&specs))
 }
 
@@ -125,12 +120,18 @@ fn summarize_rules(specs: &[FirewallRuleSpec]) -> Vec<FirewallRuleSummary> {
 }
 
 #[cfg(any(not(windows), test))]
-fn ensure_rule_specs(_specs: &[FirewallRuleSpec]) -> Result<(), String> {
+fn ensure_rule_specs(
+    _specs: &[FirewallRuleSpec],
+    _legacy_query_rule: Option<&str>,
+) -> Result<(), String> {
     Ok(())
 }
 
 #[cfg(all(windows, not(test)))]
-fn ensure_rule_specs(specs: &[FirewallRuleSpec]) -> Result<(), String> {
+fn ensure_rule_specs(
+    specs: &[FirewallRuleSpec],
+    legacy_query_rule: Option<&str>,
+) -> Result<(), String> {
     use std::{
         fs,
         process::{Command, Output},
@@ -226,24 +227,41 @@ fn ensure_rule_specs(specs: &[FirewallRuleSpec]) -> Result<(), String> {
 
     let mut elevated_commands = Vec::new();
     let mut failures = Vec::new();
-
+    let mut commands = Vec::new();
     for spec in specs {
         let args = if rule_exists(&spec.name)? {
             spec.set_args()
         } else {
             spec.add_args()
         };
+        let label = format!(
+            "{} {} {}",
+            spec.summary.label, spec.summary.protocol, spec.summary.port
+        );
+        commands.push((label, args));
+    }
+    if let Some(name) = legacy_query_rule
+        && rule_exists(name)?
+    {
+        commands.push((
+            name.to_string(),
+            vec![
+                "advfirewall".into(),
+                "firewall".into(),
+                "delete".into(),
+                "rule".into(),
+                format!("name={name}"),
+                "dir=in".into(),
+                "protocol=UDP".into(),
+            ],
+        ));
+    }
+    for (label, args) in commands {
         let output = run_netsh(&args)?;
         if output.status.success() {
             continue;
         }
-        failures.push(format!(
-            "{} {} {}：{}",
-            spec.summary.label,
-            spec.summary.protocol,
-            spec.summary.port,
-            command_output_detail(&output)
-        ));
+        failures.push(format!("{label}：{}", command_output_detail(&output)));
         elevated_commands.push(args);
     }
 
@@ -273,7 +291,6 @@ mod tests {
             mode: "PvE".to_string(),
             status: ServerStatus::Stopped,
             game_port: 7777,
-            query_port: 27015,
             players: 0,
             max_players: 70,
             install_path: "D:\\ASA\\Test".to_string(),
@@ -291,15 +308,14 @@ mod tests {
     }
 
     #[test]
-    fn 实例防火墙规则摘要包含_game_query_rcon_端口() {
+    fn 实例防火墙只放行游戏_udp_和_rcon_tcp() {
         let summaries = ensure_instance_firewall_rules(&test_instance()).expect("生成规则摘要");
 
-        assert_eq!(summaries.len(), 3);
+        assert_eq!(summaries.len(), 2);
         assert_eq!(summaries[0].protocol, "UDP");
         assert_eq!(summaries[0].port, 7777);
-        assert_eq!(summaries[1].port, 27015);
-        assert_eq!(summaries[2].protocol, "TCP");
-        assert_eq!(summaries[2].port, 27020);
+        assert_eq!(summaries[1].protocol, "TCP");
+        assert_eq!(summaries[1].port, 27020);
     }
 
     #[test]

@@ -17,12 +17,11 @@ pub fn build_launch_arguments(
     let admin_password = text(config, "adminPassword", "");
     let spectator_password = text(config, "spectatorPassword", "");
     let game_port = number_u16(config, "gamePort", instance.game_port);
-    let query_port = number_u16(config, "queryPort", instance.query_port);
     let rcon_port = number_u16(config, "rconPort", instance.rcon_port);
     let max_players = number_u32(config, "maxPlayers", instance.max_players);
 
     let mut map_url = format!(
-        "{}?listen?SessionName={}?QueryPort={query_port}?RCONPort={rcon_port}",
+        "{}?listen?SessionName={}?RCONPort={rcon_port}",
         instance.map_code,
         url_component(&session_name)
     );
@@ -171,14 +170,22 @@ pub fn build_launch_arguments(
         args.push(format!("-ActiveEvent={active_event}"));
     }
 
-    let cluster_id = text(config, "clusterId", &instance.cluster_id);
+    let cluster_id = config
+        .get("clusterId")
+        .and_then(Value::as_str)
+        .unwrap_or(&instance.cluster_id)
+        .trim();
     if !cluster_id.is_empty() {
         args.push(format!("-clusterid={cluster_id}"));
-    }
-
-    let cluster_dir = text(config, "clusterDirOverride", "ShooterGame/Saved/clusters");
-    if !cluster_dir.is_empty() {
-        args.push(format!("-ClusterDirOverride=\"{cluster_dir}\""));
+        let cluster_dir = config
+            .get("clusterDirOverride")
+            .and_then(Value::as_str)
+            .unwrap_or("ShooterGame/Saved/clusters")
+            .trim();
+        if !cluster_dir.is_empty() {
+            // Command::args 接受独立参数，会处理 Windows 路径中的空格。
+            args.push(format!("-ClusterDirOverride={cluster_dir}"));
+        }
     }
 
     if bool_value(config, "useDynamicConfig", false) {
@@ -189,15 +196,21 @@ pub fn build_launch_arguments(
         }
     }
 
-    let enabled_mods = active_mod_ids(mods);
+    let enabled_mods = active_mod_ids(&instance.map_code, mods);
     if !enabled_mods.is_empty() {
         args.push(format!("-mods={}", enabled_mods.join(",")));
     }
 
     let custom = text(config, "customLaunchArgs", "");
-    if !custom.trim().is_empty() {
-        args.extend(split_custom_args(&custom));
+    let custom_args = split_custom_args(&custom);
+    if !custom_args.iter().any(|arg| {
+        arg.split('=')
+            .next()
+            .is_some_and(|k| k.eq_ignore_ascii_case("-multihome"))
+    }) {
+        push_flag(&mut args, config, "multiHomeEnabled", "-MULTIHOME");
     }
+    args.extend(custom_args);
 
     args
 }

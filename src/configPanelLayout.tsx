@@ -22,7 +22,7 @@ export function AccordionGroup({ children, className = '', forceExpand = false }
 
   return (
     <AccordionContext.Provider value={{ activeSection, setActiveSection, forceExpand }}>
-      <div className={`settings-accordion ${className}`}>{children}</div>
+      <div className={`settings-accordion themed-scrollbar ${className}`}>{children}</div>
     </AccordionContext.Provider>
   )
 }

@@ -10,7 +10,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use crate::steamcmd::{SteamCmdInstallResult, SteamCmdProgress, inspect_steamcmd};
+use crate::steamcmd::{SteamCmdInstallEvent, SteamCmdInstallResult, inspect_steamcmd};
 use tauri::ipc::Channel;
 
 #[cfg(test)]
@@ -22,7 +22,7 @@ pub(super) use target::ensure_install_target;
 
 pub(super) async fn install_inner(
     parent: &Path,
-    progress: &Channel<SteamCmdProgress>,
+    progress: &Channel<SteamCmdInstallEvent>,
 ) -> Result<SteamCmdInstallResult, String> {
     let (target, existing) = target::ensure_install_target(parent)?;
     if let Some(existing) = existing {
@@ -67,9 +67,9 @@ pub(super) async fn install_inner(
             downloaded,
             total,
             0,
-            "正在后台初始化 SteamCMD",
+            "正在初始化 SteamCMD，日志实时显示",
         )?;
-        initialize::initialize_steamcmd(&content_path).await?;
+        initialize::initialize_steamcmd(&content_path, progress).await?;
 
         if target.exists() {
             fs::remove_dir(&target).map_err(|error| format!("无法使用空目标目录：{error}"))?;

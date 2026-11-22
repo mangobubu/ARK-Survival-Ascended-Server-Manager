@@ -27,13 +27,13 @@ mod time;
 
 use paths::resolve_app_data_dir;
 pub use time::{current_time_text, current_timestamp_text, now_millis};
-use tokio::process::Child;
+use crate::asa_server_process::TrackedServerProcess;
 
 #[derive(Clone)]
 pub struct AppRuntime {
     data_dir: Arc<PathBuf>,
     data: Arc<Mutex<ManagerData>>,
-    processes: Arc<Mutex<HashMap<String, Child>>>,
+    processes: Arc<Mutex<HashMap<String, TrackedServerProcess>>>,
     configuration_operation: Arc<Mutex<bool>>,
     lifecycle_operations: Arc<Mutex<HashSet<String>>>,
     update_cancels: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
@@ -105,10 +105,9 @@ impl AppRuntime {
         &self,
         bundles: Vec<crate::models::InstanceConfigBundle>,
     ) -> Result<(usize, usize), String> {
-        let mut imported = 0;
-        let mut skipped = 0;
-        {
-            let mut data = self.lock()?;
+        self.persist_change(|data| {
+            let mut imported = 0;
+            let mut skipped = 0;
             for bundle in bundles {
                 if data
                     .instances
@@ -124,14 +123,25 @@ impl AppRuntime {
                 data.instances.push(bundle.instance);
                 imported += 1;
             }
-        }
-        self.persist()?;
-        Ok((imported, skipped))
+            Ok((imported, skipped))
+        })
     }
 
     pub fn persist(&self) -> Result<(), String> {
-        let data = self.lock()?.clone();
+        let data = self.lock()?;
         write_data(&self.data_dir, &data)
+    }
+
+    fn persist_change<T>(
+        &self,
+        change: impl FnOnce(&mut ManagerData) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut data = self.lock()?;
+        let mut next = data.clone();
+        let result = change(&mut next)?;
+        write_data(&self.data_dir, &next)?;
+        *data = next;
+        Ok(result)
     }
 
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, ManagerData>, String> {

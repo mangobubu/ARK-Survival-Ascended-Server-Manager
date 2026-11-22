@@ -73,7 +73,7 @@ export default function SettingsWindow({ onClose }: SettingsWindowProps = {}) {
     : '请输入腾讯云 Secret Key'
   const curseForgeApiKeyPlaceholder = settings.curseforgeApiKeyConfigured
     ? '留空则保留当前 CurseForge API Key'
-    : '请输入 CurseForge API Key'
+    : '选填，留空时按 MOD ID 添加'
   const trimmedReverseProxyDomain = String(watchedReverseProxyDomain ?? '').trim()
   const reverseProxyUrl = trimmedReverseProxyDomain
     ? `${watchedHttpsEnabled ? 'https' : 'http'}://${trimmedReverseProxyDomain}:${watchedReverseProxyPort}`
@@ -283,7 +283,7 @@ export default function SettingsWindow({ onClose }: SettingsWindowProps = {}) {
     <div className="settings-window">
       {contextHolder}
 
-      <header className="settings-header">
+      <header className="settings-header" data-tauri-drag-region="deep">
         <div className="settings-header__mark"><SettingOutlined /></div>
         <div>
           <Title level={3}>全局设置</Title>
@@ -400,7 +400,7 @@ export default function SettingsWindow({ onClose }: SettingsWindowProps = {}) {
             <section className="settings-card">
               <div className="settings-card__heading settings-card__heading--compact">
                 <div className="settings-card__icon"><CloudSyncOutlined /></div>
-                <div><h2>CurseForge 接入</h2><p>ARK: Survival Ascended 官方 MOD 目录</p></div>
+                <div><h2>CurseForge 接入</h2><p>填写 API Key 后，可在「添加 MOD」中浏览和搜索 ASA MOD</p></div>
               </div>
               <div className="settings-card__body">
                 <Form.Item

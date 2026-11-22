@@ -89,7 +89,7 @@ pub(crate) fn append_custom_ini_settings(
 fn normalize_ini_key(value: &str) -> String {
     value
         .trim()
-        .trim_start_matches(['+', '-'])
+        .trim_start_matches(['+', '-', '.', '!'])
         .trim()
         .to_ascii_lowercase()
 }
@@ -103,29 +103,11 @@ pub(crate) fn url_component(value: &str) -> String {
         .replace('"', "%22")
 }
 
-pub fn normalized_visibility(config: &Value) -> &'static str {
-    match config
-        .get("visibility")
-        .and_then(Value::as_str)
-        .unwrap_or("public")
-    {
-        "private" => "private",
-        _ if text(config, "serverPassword", "").trim().is_empty() => "public",
-        _ => "private",
+pub(crate) fn discard_legacy_config_fields(config: &mut Value) {
+    if let Some(fields) = config.as_object_mut() {
+        fields.remove("queryPort");
+        fields.remove("visibility");
     }
-}
-
-pub fn validate_visibility_access(config: &Value) -> Result<(), String> {
-    let password_configured = !text(config, "serverPassword", "").trim().is_empty();
-    let exclusive_access =
-        bool_value(config, "whitelist", false) || bool_value(config, "exclusiveJoin", false);
-
-    if normalized_visibility(config) == "private" && !password_configured && !exclusive_access {
-        return Err(
-            "私有服务器必须设置加入密码，或启用白名单 / Exclusive Join 准入控制".to_string(),
-        );
-    }
-    Ok(())
 }
 
 pub(crate) fn split_custom_args(value: &str) -> Vec<String> {

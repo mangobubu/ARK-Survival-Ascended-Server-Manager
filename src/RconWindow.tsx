@@ -5,7 +5,7 @@ import {
   SendOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons'
-import { Button, Empty, Input, message, Space, Tag, Typography } from 'antd'
+import { Button, Empty, Flex, Input, message, Space, Tag, Typography } from 'antd'
 import { executeRconCommand, listInstances } from './backendApi'
 import { RCON_COMMANDS, normalizeRconInput, type RconCommandDoc } from './rconCommands'
 import type { ServerInstance, ServerStatus } from './types'
@@ -184,7 +184,7 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
     }
     setCommandText(`/${item.insertText}`)
     setCommandFocused(true)
-    window.setTimeout(() => document.querySelector<HTMLTextAreaElement>('.rcon-command-input textarea')?.focus(), 0)
+    window.setTimeout(() => document.querySelector<HTMLTextAreaElement>('.rcon-command-input')?.focus(), 0)
   }, [inputDisabled, messageApi])
 
   const sendCommand = useCallback(async () => {
@@ -256,9 +256,9 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
   const canSend = Boolean(instanceId && normalizeRconInput(commandText) && !sending && !inputDisabled)
 
   return (
-    <div className="rcon-window">
+    <Flex vertical className="rcon-window">
       {contextHolder}
-      <header className="rcon-header">
+      <header className="rcon-header" data-tauri-drag-region="deep">
         <div className="rcon-header__mark"><CodeOutlined /></div>
         <div className="rcon-header__main">
           <h3>{titleName} RCON管理</h3>
@@ -278,7 +278,7 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
               <span><ThunderboltOutlined /> RCON日志</span>
               <small>{logs.length}</small>
             </div>
-            <div className="rcon-log">
+            <div className="rcon-log themed-scrollbar">
               {logs.length === 0 ? (
                 <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无 RCON 日志" />
               ) : logs.map((line) => (
@@ -299,7 +299,7 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
             </div>
             <div className="rcon-command-box">
               {showSuggestions && (
-                <div className="rcon-suggestions" onMouseDown={(event) => event.preventDefault()}>
+                <div className="rcon-suggestions themed-scrollbar" onMouseDown={(event) => event.preventDefault()}>
                   {suggestions.length === 0 ? (
                     <div className="rcon-suggestions__empty">没有匹配的 RCON 命令</div>
                   ) : suggestions.map((item, index) => (
@@ -316,7 +316,7 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
                 </div>
               )}
               <Input.TextArea
-                className="rcon-command-input"
+                classNames={{ textarea: 'rcon-command-input themed-scrollbar' }}
                 value={commandText}
                 onChange={(event) => setCommandText(event.target.value)}
                 onFocus={() => setCommandFocused(true)}
@@ -342,7 +342,7 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
             <span>ASA RCON命令说明</span>
             <small>常用</small>
           </div>
-          <div className="rcon-docs__content">
+          <div className="rcon-docs__content themed-scrollbar">
             <div className="rcon-docs__note">
               <b>输入技巧：</b>在左侧输入框键入 <code>/</code> 会列出命令；点击右侧命令卡片也会自动填入输入框。
             </div>
@@ -366,6 +366,6 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
           </div>
         </aside>
       </main>
-    </div>
+    </Flex>
   )
 }

@@ -2,7 +2,8 @@ use crate::{
     app_state::{AppRuntime, normalize_required_rcon_config},
     ark_config,
     asa_server_process::{
-        configure_asa_server_hidden_process, hide_asa_server_windows_after_spawn, spawn_asa_server,
+        TrackedServerProcess, configure_asa_server_hidden_process,
+        hide_asa_server_windows_after_spawn, spawn_asa_server,
     },
     command_events::{emit_instance_log, emit_status},
     instance_config_commands,
@@ -83,16 +84,18 @@ async fn start_instance_task_with_config_state(
             &instance_id,
             config.clone(),
             mods.clone(),
+            emit_instance_log,
         )?
     } else {
         instance
     };
-    let executable = ark_config::server_executable(&instance).ok_or_else(|| {
+    let server = ark_config::server_executable(&instance).ok_or_else(|| {
         format!(
             "未找到 ASA 服务端可执行文件，请先安装/更新实例：{}",
             instance.install_path
         )
     })?;
+    let executable = crate::asa_server_api::launch_executable(&server);
 
     clear_instance_server_logs_before_start(&app, &runtime, &instance).await;
 
@@ -151,9 +154,12 @@ async fn start_instance_task_with_config_state(
         server_log_deduper.clone(),
     );
 
+    let tracked =
+        TrackedServerProcess::attach(child, (executable != server).then_some(server.as_path()))
+            .await;
     {
         let mut processes = runtime.lock_processes()?;
-        processes.insert(instance_id.clone(), child);
+        processes.insert(instance_id.clone(), tracked);
     }
     attach_server_log_file_reader(&app, &runtime, &instance, server_log_deduper);
 
@@ -162,7 +168,11 @@ async fn start_instance_task_with_config_state(
         &runtime,
         &instance.name,
         "success",
-        &format!("实例启动命令已执行，PID：{}", pid.unwrap_or_default()),
+        &format!(
+            "实例启动命令已执行（{}），PID：{}",
+            executable.file_name().unwrap_or_default().to_string_lossy(),
+            pid.unwrap_or_default()
+        ),
     )?;
     let updated = runtime.set_instance_pid(&instance_id, pid, ServerStatus::Starting)?;
     emit_status(&app, &runtime, &instance_id)?;

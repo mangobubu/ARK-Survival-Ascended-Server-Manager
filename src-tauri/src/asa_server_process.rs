@@ -1,3 +1,7 @@
+mod tracked;
+
+pub(crate) use tracked::TrackedServerProcess;
+
 #[cfg(windows)]
 use std::sync::{Mutex, OnceLock};
 #[cfg(windows)]

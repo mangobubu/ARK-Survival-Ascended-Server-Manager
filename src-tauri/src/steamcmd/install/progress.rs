@@ -1,10 +1,10 @@
 ﻿use std::time::Duration;
 
-use crate::steamcmd::SteamCmdProgress;
+use crate::steamcmd::SteamCmdInstallEvent;
 use tauri::ipc::Channel;
 
 pub(super) fn emit_progress(
-    channel: &Channel<SteamCmdProgress>,
+    channel: &Channel<SteamCmdInstallEvent>,
     phase: &str,
     downloaded_bytes: u64,
     total_bytes: Option<u64>,
@@ -12,7 +12,7 @@ pub(super) fn emit_progress(
     message: &str,
 ) -> Result<(), String> {
     channel
-        .send(SteamCmdProgress {
+        .send(SteamCmdInstallEvent::Progress {
             phase: phase.to_string(),
             downloaded_bytes,
             total_bytes,

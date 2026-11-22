@@ -104,9 +104,24 @@ async fn 真实下载并静默初始化() {
     let temp = tempdir().expect("创建真实下载测试目录");
     let progress_count = Arc::new(AtomicUsize::new(0));
     let progress_count_for_channel = Arc::clone(&progress_count);
+    let log_count = Arc::new(AtomicUsize::new(0));
+    let log_count_for_channel = Arc::clone(&log_count);
     let channel = Channel::new(move |body| {
-        if matches!(body, InvokeResponseBody::Json(_)) {
-            progress_count_for_channel.fetch_add(1, Ordering::Relaxed);
+        if let InvokeResponseBody::Json(body) = body {
+            let event: serde_json::Value = serde_json::from_str(&body).unwrap();
+            match event["kind"].as_str() {
+                Some("progress") => {
+                    progress_count_for_channel.fetch_add(1, Ordering::Relaxed);
+                }
+                Some("log") => {
+                    let line = event["line"].as_str().unwrap();
+                    assert!(!line.is_empty());
+                    if log_count_for_channel.fetch_add(1, Ordering::Relaxed) == 0 {
+                        println!("收到首条 SteamCMD 日志：{line}");
+                    }
+                }
+                _ => panic!("未知安装事件：{event}"),
+            }
         }
         Ok(())
     });
@@ -116,6 +131,7 @@ async fn 真实下载并静默初始化() {
         .expect("真实下载安装应成功");
     assert!(Path::new(&result.executable_path).is_file());
     assert!(progress_count.load(Ordering::Relaxed) >= 4);
+    assert!(log_count.load(Ordering::Relaxed) > 0);
     assert!(!temp.path().join("steamcmd.zip").exists());
     assert!(
         fs::read_dir(temp.path())

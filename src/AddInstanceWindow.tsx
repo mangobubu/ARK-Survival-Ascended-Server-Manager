@@ -13,11 +13,13 @@ import {
 } from '@ant-design/icons'
 import { open } from '@tauri-apps/plugin-dialog'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
-import { Button, Form, Input, InputNumber, Radio, Select, Space, Switch, Tooltip, Typography, message } from 'antd'
+import { Button, Form, Input, InputNumber, Radio, Space, Switch, Tooltip, Typography, message } from 'antd'
 import { checkInstancePort, createInstance, readServerDirectoryConfig } from './backendApi'
-import { defaultConfig, defaultGlobalSettings, serverMapOptions } from './data'
+import { defaultConfig, defaultGlobalSettings, serverMapsByCode } from './data'
 import { isTauriRuntime } from './runtime'
 import WebHostDirectoryPicker from './WebHostDirectoryPicker'
+import ClusterDirectoryInput from './ClusterDirectoryInput'
+import ServerMapSelect, { mapSelectionLabel, mapSelectionRules, type MapSelection } from './ServerMapSelect'
 import type {
   AddInstancePayload,
   ImportedServerConfigPreview,
@@ -27,11 +29,8 @@ import type {
 
 const { Text, Title } = Typography
 
-const formatMapLabel = (map: { name: string; zhName: string }) => `${map.zhName}(${map.name})`
-
 const PORT_FIELDS = [
   { name: 'gamePort', label: '游戏端口' },
-  { name: 'queryPort', label: '查询端口' },
   { name: 'rconPort', label: 'RCON 端口' },
 ] as const
 
@@ -46,7 +45,6 @@ interface PortCheckState {
 
 const createInitialPortChecks = (): Record<PortField, PortCheckState> => ({
   gamePort: { status: 'idle' },
-  queryPort: { status: 'idle' },
   rconPort: { status: 'idle' },
 })
 
@@ -56,14 +54,14 @@ function isValidPort(value: unknown): value is number {
 
 interface AddInstanceFormValues {
   name: string
-  mapCode: string
+  map: MapSelection
   mode: 'PvE' | 'PvP'
   gamePort: number
-  queryPort: number
   rconPort: number
   maxPlayers: number
   installPath: string
   clusterId: string
+  clusterDirOverride: string
   serverPassword: string
   adminPassword: string
   autoInstall: boolean
@@ -112,24 +110,28 @@ export default function AddInstanceWindow({ initialParams, onCreated, onClose }:
 
   const sequence = readNumberParam(params, 'index', 10)
   const defaultName = 'ASA-' + String(sequence).padStart(2, '0')
+  const serverRoot = readTextParam(params, 'serverRoot', defaultGlobalSettings.serverStoragePath).replace(/[\\/]+$/, '')
   const initialValues = useMemo<AddInstanceFormValues>(() => ({
     name: defaultName,
-    mapCode: 'TheIsland_WP',
+    map: { kind: 'official', code: 'TheIsland_WP' },
     mode: 'PvE',
     gamePort: readNumberParam(params, 'gamePort', 7867),
-    queryPort: readNumberParam(params, 'queryPort', 27105),
     rconPort: readNumberParam(params, 'rconPort', 32340),
     maxPlayers: defaultConfig.maxPlayers,
-    installPath: readTextParam(params, 'serverRoot', defaultGlobalSettings.serverStoragePath) + '\\' + defaultName,
+    installPath: serverRoot + '\\' + defaultName,
     clusterId: defaultConfig.clusterId,
+    clusterDirOverride: serverRoot + '\\clusters',
     serverPassword: defaultConfig.serverPassword,
     adminPassword: defaultConfig.adminPassword,
     autoInstall: true,
     description: '',
-  }), [defaultName, params])
+  }), [defaultName, params, serverRoot])
 
   const watchedValues = Form.useWatch([], form) ?? initialValues
-  const selectedMap = serverMapOptions.find((item) => item.code === watchedValues.mapCode) ?? serverMapOptions[0]
+  const mapLabel = mapSelectionLabel(watchedValues.map).trim()
+  const requiredMapMod = serverMapsByCode.get(watchedValues.map?.code.trim() ?? '')?.requiredMod
+  const customMapHint = watchedValues.map && watchedValues.map.kind !== 'official'
+    ? '请在实例的「MOD 设置」中启用地图模组。' : undefined
   const portsReady = PORT_FIELDS.every(({ name }) => {
     const check = portChecks[name]
     return check.status === 'available' && check.port === watchedValues[name]
@@ -137,13 +139,6 @@ export default function AddInstanceWindow({ initialParams, onCreated, onClose }:
   const hasUnavailablePort = PORT_FIELDS.some(({ name }) => portChecks[name].status === 'unavailable')
   const portPlanText = portsReady ? '可用' : hasUnavailablePort ? '不可用' : '检查中'
   const importPlanText = importedPreview ? '已读取' : '可选'
-  const readyCount = [
-    watchedValues.name,
-    watchedValues.mapCode,
-    watchedValues.gamePort,
-    watchedValues.queryPort,
-    watchedValues.installPath,
-  ].filter(Boolean).length
 
   useEffect(() => {
     const requestId = ++portCheckRequestRef.current
@@ -244,12 +239,12 @@ export default function AddInstanceWindow({ initialParams, onCreated, onClose }:
     }, 220)
 
     return () => window.clearTimeout(timer)
-  }, [form, watchedValues.gamePort, watchedValues.queryPort, watchedValues.rconPort])
+  }, [form, watchedValues.gamePort, watchedValues.rconPort])
 
   const renderPortAddon = (field: PortField) => {
     const check = portChecks[field]
     if (check.status === 'available') {
-      return <span className="port-check-addon port-check-addon--available" role="img" aria-label="端口可用" title="端口可用">✅</span>
+      return <CheckCircleOutlined className="port-check-addon port-check-addon--available" aria-label="端口可用" title="端口可用" />
     }
     if (check.status === 'checking') {
       return <span className="port-check-addon port-check-addon--checking" title="正在检查端口">…</span>
@@ -286,15 +281,17 @@ export default function AddInstanceWindow({ initialParams, onCreated, onClose }:
     }
 
     if (imported.name) importedValues.name = imported.name
-    if (imported.mapCode && serverMapOptions.some((item) => item.code === imported.mapCode)) {
-      importedValues.mapCode = imported.mapCode
+    const code = imported.mapCode?.trim()
+    if (code) {
+      const customKind = imported.map?.trim().toLowerCase() === 'fjordur' ? 'fjordur' : 'custom'
+      importedValues.map = { code, kind: serverMapsByCode.has(code) ? 'official' : customKind }
     }
     if (imported.mode) importedValues.mode = imported.mode
     if (imported.gamePort) importedValues.gamePort = imported.gamePort
-    if (imported.queryPort) importedValues.queryPort = imported.queryPort
     if (imported.rconPort) importedValues.rconPort = imported.rconPort
     if (imported.maxPlayers) importedValues.maxPlayers = imported.maxPlayers
     if (imported.clusterId) importedValues.clusterId = imported.clusterId
+    if (imported.config.clusterDirOverride) importedValues.clusterDirOverride = imported.config.clusterDirOverride
     if (imported.serverPassword !== null) importedValues.serverPassword = imported.serverPassword
     if (imported.adminPassword) importedValues.adminPassword = imported.adminPassword
 
@@ -356,20 +353,21 @@ export default function AddInstanceWindow({ initialParams, onCreated, onClose }:
       return
     }
 
-    const map = serverMapOptions.find((item) => item.code === values.mapCode) ?? serverMapOptions[0]
+    const mapCode = values.map.code.trim()
+    const mapName = values.map.kind === 'fjordur' ? 'Fjordur' : serverMapsByCode.get(mapCode)?.name ?? mapCode
     const payload: AddInstancePayload = {
       name: values.name.trim(),
-      map: map.name,
-      mapCode: map.code,
+      map: mapName,
+      mapCode,
       mode: values.mode,
       status: 'stopped',
       gamePort: values.gamePort,
-      queryPort: values.queryPort,
       players: 0,
       maxPlayers: values.maxPlayers,
       installPath: values.installPath.trim(),
       rconPort: values.rconPort,
       clusterId: values.clusterId.trim(),
+      clusterDirOverride: values.clusterDirOverride.trim(),
       serverPassword: (values.serverPassword ?? '').trim(),
       adminPassword: (values.adminPassword ?? '').trim(),
       autoInstall: values.autoInstall,
@@ -399,7 +397,7 @@ export default function AddInstanceWindow({ initialParams, onCreated, onClose }:
   return (
     <div className="add-instance-window">
       {contextHolder}
-      <header className="add-instance-header">
+      <header className="add-instance-header" data-tauri-drag-region="deep">
         <div className="add-instance-header__mark"><PlusOutlined /></div>
         <div>
           <Title level={3}>添加服务器实例</Title>
@@ -416,7 +414,7 @@ export default function AddInstanceWindow({ initialParams, onCreated, onClose }:
         requiredMark={false}
       >
         <main className="add-instance-content">
-          <section className="add-instance-main">
+          <section className="add-instance-main themed-scrollbar">
             <div className="add-instance-section">
               <div className="add-instance-section__title"><CloudServerOutlined /> 基础信息</div>
               <div className="add-instance-two-column">
@@ -433,10 +431,11 @@ export default function AddInstanceWindow({ initialParams, onCreated, onClose }:
                     { value: 'PvP', label: 'PvP' },
                   ]} />
                 </Form.Item>
-                <Form.Item label="地图" name="mapCode" rules={[{ required: true, message: '请选择地图' }]}>
-                  <Select
-                    options={serverMapOptions.map((item) => ({ value: item.code, label: formatMapLabel(item) }))}
-                  />
+                <Form.Item
+                  label="地图" name="map" required rules={mapSelectionRules} validateTrigger="onBlur"
+                  extra={requiredMapMod ? `启动时将自动加载官方地图 MOD ${requiredMapMod}` : customMapHint}
+                >
+                  <ServerMapSelect />
                 </Form.Item>
                 <Form.Item
                   label="最大玩家数"
@@ -450,7 +449,7 @@ export default function AddInstanceWindow({ initialParams, onCreated, onClose }:
 
             <div className="add-instance-section">
               <div className="add-instance-section__title"><DeploymentUnitOutlined /> 端口与集群</div>
-              <div className="add-instance-three-column">
+              <div className="add-instance-two-column">
                 <Form.Item
                   label="游戏端口"
                   name="gamePort"
@@ -458,14 +457,6 @@ export default function AddInstanceWindow({ initialParams, onCreated, onClose }:
                   {...portItemStatus('gamePort')}
                 >
                   <InputNumber min={1024} max={65535} addonAfter={renderPortAddon('gamePort')} />
-                </Form.Item>
-                <Form.Item
-                  label="查询端口"
-                  name="queryPort"
-                  rules={[{ required: true, message: '请输入查询端口' }]}
-                  {...portItemStatus('queryPort')}
-                >
-                  <InputNumber min={1024} max={65535} addonAfter={renderPortAddon('queryPort')} />
                 </Form.Item>
                 <Form.Item
                   label="RCON 端口"
@@ -476,8 +467,16 @@ export default function AddInstanceWindow({ initialParams, onCreated, onClose }:
                   <InputNumber min={1024} max={65535} addonAfter={renderPortAddon('rconPort')} />
                 </Form.Item>
               </div>
-              <Form.Item label="集群 ID" name="clusterId" rules={[{ required: true, message: '请输入集群 ID' }]}>
+              <Form.Item label="集群 ID" name="clusterId" rules={[{ required: true, whitespace: true, message: '请输入集群 ID' }]}>
                 <Input prefix={<ApartmentOutlined />} />
+              </Form.Item>
+              <Form.Item
+                label="集群共享目录"
+                name="clusterDirOverride"
+                tooltip="同一集群的所有实例必须使用相同的集群 ID，并指向同一个共享目录。"
+                rules={[{ required: true, whitespace: true, message: '请输入或选择集群共享目录' }]}
+              >
+                <ClusterDirectoryInput />
               </Form.Item>
             </div>
 
@@ -544,18 +543,18 @@ export default function AddInstanceWindow({ initialParams, onCreated, onClose }:
           <aside className="add-instance-preview">
             <div className="add-instance-preview__title"><CheckCircleOutlined /> 创建预览</div>
             <div className="add-instance-progress">
-              <div><span>基础资料</span><b>{readyCount >= 2 ? '完成' : '待补全'}</b></div>
+              <div><span>基础资料</span><b>{watchedValues.name && mapLabel ? '完成' : '待补全'}</b></div>
               <div><span>端口规划</span><b>{portPlanText}</b></div>
               <div><span>实例目录</span><b>{watchedValues.installPath ? '完成' : '待补全'}</b></div>
               <div><span>配置导入</span><b>{importPlanText}</b></div>
             </div>
             <div className="add-instance-summary">
               <div><span>名称</span><strong>{watchedValues.name || '未命名'}</strong></div>
-              <div><span>地图</span><strong>{formatMapLabel(selectedMap)}</strong></div>
+              <div><span>地图</span><strong title={mapLabel}>{mapLabel || '待填写地图代号'}</strong></div>
               <div><span>模式</span><strong>{watchedValues.mode}</strong></div>
               <div><span>玩家上限</span><strong>{watchedValues.maxPlayers ?? 0}</strong></div>
               <div><span>加入密码</span><strong>{watchedValues.serverPassword ? '已设置' : '未设置'}</strong></div>
-              <div><span>端口</span><strong>{watchedValues.gamePort ?? '-'} / {watchedValues.queryPort ?? '-'}</strong></div>
+              <div><span>游戏端口</span><strong>{watchedValues.gamePort ?? '-'}</strong></div>
               <div><span>RCON</span><strong>{watchedValues.rconPort ?? '-'}</strong></div>
               {importedPreview && <div><span>导入 MOD</span><strong>{importedPreview.mods.length}</strong></div>}
             </div>

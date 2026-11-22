@@ -32,6 +32,7 @@
 - **实例管理**：创建实例、校验端口、维护状态、安装路径、RCON 端口和运行信息。
 - **配置渲染**：根据界面配置生成 `GameUserSettings.ini`、`Game.ini` 和 ASA 启动参数。
 - **服务端安装/更新**：通过 SteamCMD 匿名登录执行 ASA Dedicated Server `2430930` 的 `app_update validate`。
+- 在已安装并停止的实例上打开 **更多 → 部署 ASA Server API**。管理器每次查询官方最新版本，已是最新版会直接提示。下载过的 ZIP 会按版本保存在管理器数据目录的 `cache/asa-server-api` 中，供其他实例复用。更新保留现有 API 和插件的 `config.json`，下次启动实例时加载 API。[ASA Server API 官方资源](https://ark-server-api.com/resources/asa-server-api.31/)
 - **进程控制**：启动 ASA 服务端可执行文件，捕获 stdout/stderr，停止时优先通过 RCON 保存世界。
 - **日志与状态事件**：Rust 后台推送 `asa:log-line` 和 `asa:instance-status` 事件，主窗口实时刷新。
 - **备份与导入导出**：压缩 `ShooterGame/Saved`，支持实例/集群 JSON 导出与导入。

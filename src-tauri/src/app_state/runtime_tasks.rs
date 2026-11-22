@@ -1,4 +1,5 @@
 use super::AppRuntime;
+use crate::asa_server_process::TrackedServerProcess;
 use crate::models::ServerInstance;
 use std::{
     collections::{HashMap, HashSet},
@@ -7,7 +8,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use tokio::process::Child;
 
 pub(crate) struct LifecycleOperationGuard {
     instance_id: String,
@@ -55,9 +55,9 @@ impl Drop for LifecycleOperationGuard {
 }
 
 impl AppRuntime {
-    pub fn lock_processes(
+    pub(crate) fn lock_processes(
         &self,
-    ) -> Result<std::sync::MutexGuard<'_, HashMap<String, Child>>, String> {
+    ) -> Result<std::sync::MutexGuard<'_, HashMap<String, TrackedServerProcess>>, String> {
         self.processes
             .lock()
             .map_err(|_| "运行进程状态锁已损坏".to_string())

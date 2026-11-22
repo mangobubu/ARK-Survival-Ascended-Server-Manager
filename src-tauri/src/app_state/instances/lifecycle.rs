@@ -76,6 +76,7 @@ impl AppRuntime {
     }
 
     pub fn create_instance(&self, payload: AddInstancePayload) -> Result<ServerInstance, String> {
+        let _configuration = self.begin_configuration_operation()?;
         validate_instance_payload(&payload)?;
 
         let id = payload
@@ -99,7 +100,6 @@ impl AppRuntime {
                 return Err(format!("实例名称已存在：{}", payload.name.trim()));
             }
             ensure_port_available(&data.instances, payload.game_port, "游戏端口")?;
-            ensure_port_available(&data.instances, payload.query_port, "查询端口")?;
             ensure_port_available(&data.instances, payload.rcon_port, "RCON 端口")?;
         }
 
@@ -114,7 +114,6 @@ impl AppRuntime {
             mode: payload.mode.clone(),
             status: ServerStatus::Stopped,
             game_port: payload.game_port,
-            query_port: payload.query_port,
             players: 0,
             max_players: payload.max_players,
             install_path: install_path.to_string_lossy().into_owned(),
@@ -132,15 +131,15 @@ impl AppRuntime {
 
         let config = normalize_required_rcon_config(config_from_payload(&payload, &instance))?;
         let mods = sanitize_imported_mods(&payload);
-        ark_config::apply_instance_config(&instance, &config, &mods)?;
-
-        {
-            let mut data = self.lock()?;
-            data.configs.insert(id.clone(), config);
-            data.mods.insert(id.clone(), mods);
+        let applied = ark_config::apply_instance_config(&instance, &config, &mods)?;
+        if let Err(error) = self.persist_change(|data| {
+            data.configs.insert(id.clone(), applied.config);
+            data.mods.insert(id, mods);
             data.instances.push(instance.clone());
+            Ok(())
+        }) {
+            return Err(applied.backups.restore(error));
         }
-        self.persist()?;
         Ok(instance)
     }
 }

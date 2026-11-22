@@ -26,7 +26,7 @@ pub(super) async fn install_steamcmd(args: &Value) -> Result<Value, String> {
     to_json(
         steamcmd::install_steamcmd(
             required_arg(args, "parentPath")?,
-            no_op_channel::<steamcmd::SteamCmdProgress>(),
+            no_op_channel::<steamcmd::SteamCmdInstallEvent>(),
         )
         .await?,
     )

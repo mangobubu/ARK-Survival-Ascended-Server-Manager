@@ -17,12 +17,15 @@ const DEFAULT_GROUPS: &[&[AsaConfigDefault]] = &[
 ];
 
 pub fn config_defaults() -> impl Iterator<Item = &'static AsaConfigDefault> {
-    DEFAULT_GROUPS.iter().flat_map(|group| group.iter())
+    DEFAULT_GROUPS
+        .iter()
+        .flat_map(|group| group.iter())
+        .chain(crate::ark_config_ini::overrides::metadata_defaults())
 }
 
 #[cfg(test)]
 pub fn config_default_count() -> usize {
-    DEFAULT_GROUPS.iter().map(|group| group.len()).sum()
+    config_defaults().count()
 }
 
 const fn default(key: &'static str, value: DefaultValue, target: Target) -> AsaConfigDefault {
@@ -47,7 +50,6 @@ mod tests {
                         | "serverPassword"
                         | "adminPassword"
                         | "gamePort"
-                        | "queryPort"
                         | "rconPort"
                         | "clusterId"
                         | "maxPlayers"

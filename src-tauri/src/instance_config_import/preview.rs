@@ -1,12 +1,12 @@
 use crate::{
-    instance_config_import_ini::parse_ini_file,
+    instance_config_import_ini::{IniFile, PreservedIni, read_text},
     instance_config_import_mapping::{
         bool_from_config, text_from_config, u16_from_config, u32_from_config,
     },
     instance_config_import_paths::{
         infer_install_path, infer_map_from_saved_arks, locate_config_dir, path_text,
     },
-    instance_config_import_readers::{read_engine_ini, read_game_ini, read_game_user_settings},
+    instance_config_import_readers::read_config_file,
     models::ImportedServerConfigPreview,
 };
 use serde_json::{Map, Value};
@@ -18,45 +18,34 @@ pub fn read_server_directory_config(path: &Path) -> Result<ImportedServerConfigP
     let selected_path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let config_dir = locate_config_dir(&selected_path);
     let install_path = infer_install_path(&selected_path, &config_dir);
-    let game_user_settings_path = config_dir.join("GameUserSettings.ini");
-    let game_ini_path = config_dir.join("Game.ini");
-    let engine_ini_path = config_dir.join("Engine.ini");
-
     let mut config = Map::new();
     let mut found_files = Vec::new();
     let mut warnings = Vec::new();
     let mut mods = Vec::new();
+    let mut preserved = PreservedIni::new();
+    let mut fields = std::collections::BTreeSet::new();
 
-    if game_user_settings_path.is_file() {
-        let document = parse_ini_file(&game_user_settings_path)?;
-        found_files.push(path_text(&game_user_settings_path));
-        read_game_user_settings(&document, &mut config, &mut mods);
-    } else {
-        warnings.push(format!(
-            "未找到 GameUserSettings.ini：{}",
-            path_text(&game_user_settings_path)
-        ));
+    for file in IniFile::ALL {
+        let path = config_dir.join(file.name());
+        if let Some(text) = read_text(&path)? {
+            found_files.push(path_text(&path));
+            let sections = read_config_file(file, &text, &mut config, &mut mods, &mut fields);
+            if !sections.is_empty() {
+                preserved.insert(file, sections);
+            }
+        } else if file != IniFile::Engine {
+            warnings.push(format!("未找到 {}：{}", file.name(), path.display()));
+        }
     }
-
-    if game_ini_path.is_file() {
-        let document = parse_ini_file(&game_ini_path)?;
-        found_files.push(path_text(&game_ini_path));
-        read_game_ini(&document, &mut config);
-    } else {
-        warnings.push(format!("未找到 Game.ini：{}", path_text(&game_ini_path)));
-    }
-
-    if engine_ini_path.is_file() {
-        let document = parse_ini_file(&engine_ini_path)?;
-        found_files.push(path_text(&engine_ini_path));
-        read_engine_ini(&document, &mut config);
-    }
+    config.insert("preservedIni".to_string(), serde_json::json!(preserved));
 
     if found_files.is_empty() {
         warnings.push("未在所选目录下找到 ASA 服务端配置文件".to_string());
     }
 
     let mut preview = build_preview(&install_path, config, mods, found_files, warnings);
+    crate::ark_config_ini::overrides::upgrade(&mut preview.config)?;
+    preview.managed_fields = fields.into_iter().collect();
     fill_missing_preview_name(&mut preview, &install_path);
     fill_preview_map_from_saved_arks(&mut preview, &install_path);
 
@@ -96,7 +85,6 @@ fn build_preview(
             }
         }),
         game_port: u16_from_config(&config, "gamePort"),
-        query_port: u16_from_config(&config, "queryPort"),
         rcon_port: u16_from_config(&config, "rconPort"),
         max_players: u32_from_config(&config, "maxPlayers"),
         cluster_id: text_from_config(&config, "clusterId"),
@@ -104,6 +92,7 @@ fn build_preview(
         admin_password: text_from_config(&config, "adminPassword"),
         config: Value::Object(config),
         mods,
+        managed_fields: Vec::new(),
         found_files,
         warnings,
     }

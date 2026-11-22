@@ -4,6 +4,11 @@ use crate::{
 };
 use serde_json::Value;
 
+pub(crate) const LEGACY_QUERY_PORT_KEYS: &[(&str, &str)] = &[
+    ("SessionSettings", "QueryPort"),
+    ("ServerSettings", "QueryPort"),
+];
+
 pub(super) fn append_session_settings(
     lines: &mut Vec<String>,
     instance: &ServerInstance,
@@ -18,10 +23,6 @@ pub(super) fn append_session_settings(
         format!(
             "Port={}",
             number_u16(config, "gamePort", instance.game_port)
-        ),
-        format!(
-            "QueryPort={}",
-            number_u16(config, "queryPort", instance.query_port)
         ),
     ]);
 }

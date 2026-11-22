@@ -1,3 +1,5 @@
+import type { IniOverrides } from './asaIniFields'
+
 export type ServerStatus = 'running' | 'stopped' | 'stopping' | 'starting' | 'updating' | 'backingUp' | 'error'
 
 export interface WebIpWhitelistEntry {
@@ -32,6 +34,10 @@ export type AsaConfigTarget =
   | 'managerOnly'
   | 'launchArgument'
   | 'gameUserSettingsServerSettings'
+  | 'gameUserSettingsSessionSettings'
+  | 'gameUserSettingsMultiHome'
+  | 'gameUserSettingsRagnarok'
+  | 'gameUserSettingsMessageOfTheDay'
   | 'gameIniShooterGameMode'
   | 'engineIniIpNetDriver'
 
@@ -102,6 +108,10 @@ export interface SteamCmdProgress {
   message: string
 }
 
+export type SteamCmdInstallEvent =
+  | ({ kind: 'progress' } & SteamCmdProgress)
+  | { kind: 'log'; line: string }
+
 export interface SteamCmdInstallResult {
   path: string
   executablePath: string
@@ -115,7 +125,6 @@ export interface ServerInstance {
   mode: 'PvE' | 'PvP'
   status: ServerStatus
   gamePort: number
-  queryPort: number
   players: number
   maxPlayers: number
   installPath: string
@@ -139,12 +148,12 @@ export interface AddInstancePayload {
   mode: 'PvE' | 'PvP'
   status?: ServerStatus
   gamePort: number
-  queryPort: number
   players?: number
   maxPlayers: number
   installPath: string
   rconPort: number
   clusterId: string
+  clusterDirOverride: string
   serverPassword: string
   adminPassword: string
   autoInstall: boolean
@@ -153,7 +162,7 @@ export interface AddInstancePayload {
   importedMods?: ModItem[]
 }
 
-export type InstancePortKind = 'gamePort' | 'queryPort' | 'rconPort'
+export type InstancePortKind = 'gamePort' | 'rconPort'
 
 export interface PortCheckResult {
   port: number
@@ -276,16 +285,28 @@ export interface InstanceDirectoryListing {
   truncated: boolean
 }
 
-export interface ServerConfig {
+export type IniFileName = 'GameUserSettings.ini' | 'Game.ini' | 'Engine.ini'
+
+export interface IniSection {
+  section: string
+  entries: { key: string; value: string; custom?: boolean }[]
+}
+
+export type PreservedIni = Partial<Record<IniFileName, IniSection[]>>
+
+// 随实例保存的迁移数据，由服务端管理。
+interface ImportedIniData {
+  preservedIni?: PreservedIni
+}
+
+export interface ServerConfig extends ImportedIniData, IniOverrides {
   sessionName: string
   serverPassword: string
   spectatorPassword: string
   adminPassword: string
   gamePort: number
-  queryPort: number
   rconEnabled: boolean
   rconPort: number
-  visibility: 'public' | 'private'
   clusterId: string
   crossTransfer: boolean
   maxPlayers: number
@@ -510,7 +531,6 @@ export interface ImportedServerConfigPreview {
   mapCode: string | null
   mode: 'PvE' | 'PvP' | null
   gamePort: number | null
-  queryPort: number | null
   rconPort: number | null
   maxPlayers: number | null
   clusterId: string | null
@@ -518,6 +538,7 @@ export interface ImportedServerConfigPreview {
   adminPassword: string | null
   config: Partial<ServerConfig>
   mods: ModItem[]
+  managedFields?: (keyof ServerConfig | 'activeMods')[]
   foundFiles: string[]
   warnings: string[]
 }

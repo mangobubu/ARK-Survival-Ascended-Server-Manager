@@ -277,7 +277,7 @@ fn ensure_directory(path: &Path) -> Result<(), String> {
     }
 }
 
-fn validate_entry_name(name: &str) -> Result<&str, String> {
+pub(crate) fn validate_entry_name(name: &str) -> Result<&str, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("文件或文件夹名称不能为空".to_string());

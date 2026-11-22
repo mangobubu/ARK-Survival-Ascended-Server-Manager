@@ -55,6 +55,7 @@ pub(crate) fn map_text(
     ini_key: &str,
     config_key: &str,
 ) -> Option<String> {
+    document.track_field(config_key);
     let value = document.get(sections, ini_key)?.to_string();
     config.insert(config_key.to_string(), json!(value));
     Some(value)
@@ -67,6 +68,7 @@ pub(crate) fn map_bool(
     ini_key: &str,
     config_key: &str,
 ) {
+    document.track_field(config_key);
     if let Some(value) = document.get(sections, ini_key).and_then(parse_bool) {
         config.insert(config_key.to_string(), json!(value));
     }
@@ -79,6 +81,7 @@ pub(crate) fn map_bool_inverted(
     ini_key: &str,
     config_key: &str,
 ) {
+    document.track_field(config_key);
     if let Some(value) = document.get(sections, ini_key).and_then(parse_bool) {
         config.insert(config_key.to_string(), json!(!value));
     }
@@ -91,6 +94,7 @@ pub(crate) fn map_u16(
     ini_key: &str,
     config_key: &str,
 ) {
+    document.track_field(config_key);
     if let Some(value) = document.get(sections, ini_key).and_then(parse_u16) {
         config.insert(config_key.to_string(), json!(value));
     }
@@ -103,6 +107,7 @@ pub(crate) fn map_u32(
     ini_key: &str,
     config_key: &str,
 ) {
+    document.track_field(config_key);
     if let Some(value) = document.get(sections, ini_key).and_then(parse_u32) {
         config.insert(config_key.to_string(), json!(value));
     }
@@ -115,6 +120,7 @@ pub(crate) fn map_f64(
     ini_key: &str,
     config_key: &str,
 ) {
+    document.track_field(config_key);
     if let Some(value) = document.get(sections, ini_key).and_then(parse_f64) {
         config.insert(config_key.to_string(), json!(value));
     }
@@ -138,7 +144,7 @@ pub(crate) fn parse_active_mods(value: &str) -> Vec<ModItem> {
         .collect()
 }
 
-fn parse_bool(value: &str) -> Option<bool> {
+pub(crate) fn parse_bool(value: &str) -> Option<bool> {
     match value.trim().to_ascii_lowercase().as_str() {
         "true" | "1" | "yes" | "on" => Some(true),
         "false" | "0" | "no" | "off" => Some(false),

@@ -27,17 +27,13 @@ impl AppRuntime {
         mods: Vec<ModItem>,
     ) -> Result<ServerInstance, String> {
         let config = normalize_required_rcon_config(config)?;
-        let updated = {
-            let mut data = self.lock()?;
-            let (instance_index, updated) =
-                validated_instance_metadata(&data, instance_id, &config)?;
-            data.instances[instance_index] = updated.clone();
-            data.configs.insert(instance_id.to_string(), config);
-            data.mods.insert(instance_id.to_string(), mods);
-            updated
-        };
-        self.persist()?;
-        Ok(updated)
+        self.persist_change(|data| {
+            let (index, updated) = validated_instance_metadata(data, instance_id, &config)?;
+            data.instances[index] = updated.clone();
+            data.configs.insert(instance_id.to_owned(), config);
+            data.mods.insert(instance_id.to_owned(), mods);
+            Ok(updated)
+        })
     }
 
     pub(crate) fn validate_config_metadata(

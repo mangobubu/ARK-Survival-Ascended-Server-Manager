@@ -16,7 +16,6 @@ fn test_instance(path: &Path) -> ServerInstance {
         mode: "PvE".to_string(),
         status: ServerStatus::Stopped,
         game_port: 7777,
-        query_port: 27015,
         players: 0,
         max_players: 30,
         install_path: path.to_string_lossy().into_owned(),
@@ -69,7 +68,7 @@ fn harvest_multipliers_are_added_to_launch_url_before_admin_password() {
 }
 
 #[test]
-fn private_visibility_requires_password_or_exclusive_join() {
+fn legacy_private_visibility_allows_an_open_server() {
     let temp = tempfile::tempdir().expect("创建临时目录");
     let instance = test_instance(temp.path());
     let config = json!({
@@ -80,26 +79,30 @@ fn private_visibility_requires_password_or_exclusive_join() {
         "whitelist": false
     });
 
-    let error =
-        apply_instance_config(&instance, &config, &[]).expect_err("私有模式缺少准入条件应失败");
-
-    assert!(error.contains("私有"));
-    assert!(!config_dir(&instance).exists());
+    let applied = apply_instance_config(&instance, &config, &[]).expect("应用旧实例配置");
+    assert!(applied.config.get("visibility").is_none());
+    let ini = fs::read_to_string(applied.game_user_settings_path).unwrap();
+    assert!(ini.lines().any(|line| line == "ServerPassword="));
+    assert!(!applied.launch_arguments[0].contains("?ServerPassword="));
+    assert!(
+        !applied
+            .launch_arguments
+            .iter()
+            .any(|arg| arg == "-exclusivejoin")
+    );
 }
 
 #[test]
-fn private_visibility_allows_exclusive_join_without_password() {
+fn exclusive_join_works_without_a_join_password() {
     let temp = tempfile::tempdir().expect("创建临时目录");
     let instance = test_instance(temp.path());
     let config = json!({
         "adminPassword": "admin",
-        "visibility": "private",
         "serverPassword": "",
         "exclusiveJoin": true
     });
 
-    let applied =
-        apply_instance_config(&instance, &config, &[]).expect("Exclusive Join 可作为私有准入条件");
+    let applied = apply_instance_config(&instance, &config, &[]).expect("应用白名单配置");
     let game_user_settings =
         fs::read_to_string(applied.game_user_settings_path).expect("read GameUserSettings.ini");
 
@@ -124,6 +127,7 @@ fn 生成启动参数包含地图端口与模组() {
         "maxPlayers": 20,
         "useAllCores": true,
         "clusterId": "Cluster-Z",
+        "clusterDirOverride": "D:\\[ASA] Shared\\clusters",
         "whitelist": true,
         "customLaunchArgs": "-culture=zh"
     });
@@ -138,12 +142,18 @@ fn 生成启动参数包含地图端口与模组() {
 
     let args = build_launch_arguments(&instance, &config, &mods);
     assert!(args[0].contains("TheIsland_WP?listen"));
+    assert!(!args.join(" ").contains("QueryPort"));
+    assert!(args[0].contains("?RCONPort=32331"));
     assert!(!args[0].contains("Port=7788"));
     assert!(!args[0].contains("MaxPlayers=20"));
     assert!(args.iter().any(|arg| arg == "-port=7788"));
     assert!(args.iter().any(|arg| arg == "-WinLiveMaxPlayers=20"));
     assert!(args.iter().any(|arg| arg == "-USEALLAVAILABLECORES"));
     assert!(args.iter().any(|arg| arg == "-clusterid=Cluster-Z"));
+    assert!(
+        args.iter()
+            .any(|arg| arg == r"-ClusterDirOverride=D:\[ASA] Shared\clusters")
+    );
     assert!(args.iter().any(|arg| arg == "-exclusivejoin"));
     assert!(args.iter().any(|arg| arg == "-mods=928708"));
 }
@@ -614,7 +624,7 @@ fn 应用配置会保留三份_ini_的未知内容并替换托管键组() {
     assert!(!gus.contains("XPMultiplier=99"));
     assert_eq!(gus.matches("CommunityOption=").count(), 2);
     assert!(gus.contains("[Community.Section]\r\nKeep=Yes"));
-    assert!(!gus.contains("CrossARKAllowForeignDinoDownloads="));
+    assert!(gus.contains("CrossARKAllowForeignDinoDownloads=True"));
 
     assert!(game.contains("; Game 注释"));
     assert!(game.contains("MatingIntervalMultiplier=0.5"));

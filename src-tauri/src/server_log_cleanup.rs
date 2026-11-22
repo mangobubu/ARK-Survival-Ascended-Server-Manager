@@ -146,7 +146,6 @@ mod tests {
             mode: "PvE".to_string(),
             status: ServerStatus::Stopped,
             game_port: 7777,
-            query_port: 27015,
             players: 0,
             max_players: 70,
             install_path: temp.path().to_string_lossy().into_owned(),

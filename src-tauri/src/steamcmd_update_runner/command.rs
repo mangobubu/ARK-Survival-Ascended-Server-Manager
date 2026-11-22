@@ -1,8 +1,8 @@
-use std::{path::Path, process::Stdio};
+use std::path::Path;
 
 use crate::models::ASA_DEDICATED_SERVER_APP_ID;
 #[cfg(windows)]
-use crate::steamcmd_process::CREATE_NO_WINDOW;
+use crate::steamcmd_process::steamcmd_command;
 use tokio::process::Command;
 
 pub(super) fn command_log_message(steamcmd: &Path, install_path: &Path) -> String {
@@ -29,9 +29,8 @@ pub(super) fn build_steamcmd_update_command(
         let steamcmd_dir = steamcmd
             .parent()
             .ok_or_else(|| format!("无法定位 SteamCMD 工作目录：{}", steamcmd.display()))?;
-        let mut command = Command::new(steamcmd);
+        let mut command = steamcmd_command(steamcmd, steamcmd_dir);
         command
-            .current_dir(steamcmd_dir)
             .arg("+force_install_dir")
             .arg(install_path)
             .arg("+login")
@@ -39,12 +38,7 @@ pub(super) fn build_steamcmd_update_command(
             .arg("+app_update")
             .arg(ASA_DEDICATED_SERVER_APP_ID)
             .arg("validate")
-            .arg("+quit")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        command.creation_flags(CREATE_NO_WINDOW);
+            .arg("+quit");
         Ok(command)
     }
 }

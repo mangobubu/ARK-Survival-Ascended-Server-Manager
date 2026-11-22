@@ -16,10 +16,12 @@ fn reads_server_config_and_mods_from_install_root() {
         config_dir.join("GameUserSettings.ini"),
         r#"
 [ServerSettings]
-ServerPassword=
+ServerPassword=fixture-join
 ServerAdminPassword=admin-123
 RCONEnabled=True
 RCONPort=32340
+ClusterID=CrossMap
+ClusterDirOverride=D:\共享目录\[ASA] Cluster
 RCONServerGameLogBuffer=9000
 ServerPVE=False
 OverrideOfficialDifficulty=7.0
@@ -78,10 +80,24 @@ MaxClientRate=150000
     let preview = read_server_directory_config(temp.path()).expect("读取服务端配置");
 
     assert_eq!(preview.name.as_deref(), Some("导入服务器"));
+    assert_eq!(preview.server_password.as_deref(), Some("fixture-join"));
+    assert!(preview.config.get("visibility").is_none());
     assert_eq!(preview.mode.as_deref(), Some("PvP"));
     assert_eq!(preview.game_port, Some(7787));
-    assert_eq!(preview.query_port, Some(27025));
+    assert!(
+        !preview
+            .config
+            .to_string()
+            .to_lowercase()
+            .contains("queryport")
+    );
+    assert!(!preview.managed_fields.iter().any(|key| key == "queryPort"));
     assert_eq!(preview.rcon_port, Some(32340));
+    assert_eq!(preview.cluster_id.as_deref(), Some("CrossMap"));
+    assert_eq!(
+        preview.config["clusterDirOverride"],
+        r"D:\共享目录\[ASA] Cluster"
+    );
     assert_eq!(preview.max_players, Some(42));
     assert_eq!(preview.map_code.as_deref(), Some("TheCenter_WP"));
     assert_eq!(preview.mods.len(), 2);

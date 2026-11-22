@@ -12,7 +12,7 @@ pub(super) fn read_text_fields(document: &IniDocument, config: &mut Map<String, 
         ("ServerAdminPassword", "adminPassword"),
         ("SpectatorPassword", "spectatorPassword"),
         ("ClusterID", "clusterId"),
-        ("ClusterId", "clusterId"),
+        ("ClusterDirOverride", "clusterDirOverride"),
     ] {
         map_text(document, config, SERVER_SETTINGS, ini_key, config_key);
     }

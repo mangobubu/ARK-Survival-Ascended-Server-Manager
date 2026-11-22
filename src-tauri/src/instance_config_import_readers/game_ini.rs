@@ -122,6 +122,11 @@ pub(crate) fn read_game_ini(document: &IniDocument, config: &mut Map<String, Val
         map_bool(document, config, GAME_MODE_SETTINGS, ini_key, config_key);
     }
 
+    document.track_field("itemStackOverrides");
+    // 带增删或清空操作的数组必须整组重放，展开为物品列表会改变其含义。
+    if document.has_array_operations(GAME_MODE_SETTINGS, "ConfigOverrideItemMaxQuantity") {
+        return;
+    }
     let item_stack_overrides = document
         .get_all(GAME_MODE_SETTINGS, "ConfigOverrideItemMaxQuantity")
         .into_iter()

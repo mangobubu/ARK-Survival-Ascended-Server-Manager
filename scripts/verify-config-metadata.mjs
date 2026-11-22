@@ -56,45 +56,34 @@ function asSet(values, label) {
   return set
 }
 
-function propertyNameText(name) {
-  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) return name.text
-  return null
+function declaredConfigKeys() {
+  const tsconfig = ts.readConfigFile(path.join(repoRoot, 'tsconfig.app.json'), ts.sys.readFile)
+  const { options } = ts.parseJsonConfigFileContent(tsconfig.config, ts.sys, repoRoot)
+  const program = ts.createProgram([path.join(repoRoot, 'src/data.ts')], options)
+  const checker = program.getTypeChecker()
+  const types = program.getSourceFile(path.join(repoRoot, 'src/types.ts'))
+  const data = program.getSourceFile(path.join(repoRoot, 'src/data.ts'))
+  const definition = types.statements.find(node => ts.isInterfaceDeclaration(node) && node.name.text === 'ServerConfig')
+  const defaults = data.statements.filter(ts.isVariableStatement).flatMap(node => [...node.declarationList.declarations])
+    .find(node => node.name.getText(data) === 'defaultConfig')?.initializer
+  if (!definition || !defaults || !ts.isObjectLiteralExpression(defaults)) throw new Error('缺少 ServerConfig 或 defaultConfig')
+  const keys = node => new Set(checker.getTypeAtLocation(node).getProperties().map(prop => prop.name))
+  const serverConfigKeys = keys(definition)
+  serverConfigKeys.delete('preservedIni') // 目录迁移数据由后端维护。
+  return { serverConfigKeys, defaultConfigKeys: keys(defaults) }
 }
 
-function getInterfaceKeys(sourceFile, interfaceName) {
-  const keys = []
-  sourceFile.forEachChild((node) => {
-    if (!ts.isInterfaceDeclaration(node) || node.name.text !== interfaceName) return
-    for (const member of node.members) {
-      if (!ts.isPropertySignature(member) || !member.name) continue
-      const key = propertyNameText(member.name)
-      if (key) keys.push(key)
+function mountedIniGroups(sourceFile) {
+  const groups = []
+  function visit(node) {
+    if (ts.isJsxExpression(node) && node.expression && ts.isElementAccessExpression(node.expression)) {
+      const { expression, argumentExpression } = node.expression
+      if (ts.isIdentifier(expression) && expression.text === 'fields' && ts.isStringLiteral(argumentExpression)) groups.push(argumentExpression.text)
     }
-  })
-  if (keys.length === 0) throw new Error(`未找到 TypeScript 接口：${interfaceName}`)
-  return asSet(keys, `${interfaceName} 接口`)
-}
-
-function getExportedObjectKeys(sourceFile, constName) {
-  const keys = []
-  sourceFile.forEachChild((node) => {
-    if (!ts.isVariableStatement(node)) return
-    for (const declaration of node.declarationList.declarations) {
-      if (!ts.isIdentifier(declaration.name) || declaration.name.text !== constName) continue
-      const initializer = declaration.initializer
-      if (!initializer || !ts.isObjectLiteralExpression(initializer)) {
-        throw new Error(`${constName} 必须是对象字面量，方便进行配置元数据一致性校验`)
-      }
-      for (const property of initializer.properties) {
-        if (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) {
-          const key = propertyNameText(property.name)
-          if (key) keys.push(key)
-        }
-      }
-    }
-  })
-  if (keys.length === 0) throw new Error(`未找到对象常量：${constName}`)
-  return asSet(keys, `${constName} 对象`)
+    ts.forEachChild(node, visit)
+  }
+  visit(sourceFile)
+  return asSet(groups, '配置面板中的 INI 功能区')
 }
 
 function getStaticSetCallKeys(sourceFile) {
@@ -259,9 +248,15 @@ function validateConfigPanelCoverage(panelKeys, serverConfigKeys) {
   return [lines.join('\n')]
 }
 
+const sectionTargets = new Map([
+  ['ShooterGameMode', 'GameIniShooterGameMode'],
+  ...['ServerSettings', 'SessionSettings', 'MultiHome', 'Ragnarok', 'MessageOfTheDay']
+    .map(section => [section, 'GameUserSettings' + section]),
+])
+
 const rustTargetRoots = new Map([
   ['LaunchArgument', 'build_launch_arguments'],
-  ['GameUserSettingsServerSettings', 'render_game_user_settings'],
+  ...[...sectionTargets.values()].filter(target => target.startsWith('GameUserSettings')).map(target => [target, 'render_game_user_settings']),
   ['GameIniShooterGameMode', 'render_game_ini'],
   ['EngineIniIpNetDriver', 'render_engine_ini'],
 ])
@@ -282,7 +277,6 @@ const dynamicInstanceConsumerTargets = new Map([
   ['serverPassword', ['GameUserSettingsServerSettings', 'LaunchArgument']],
   ['adminPassword', ['GameUserSettingsServerSettings', 'LaunchArgument']],
   ['gamePort', ['GameUserSettingsServerSettings', 'LaunchArgument']],
-  ['queryPort', ['GameUserSettingsServerSettings', 'LaunchArgument']],
   ['rconPort', ['GameUserSettingsServerSettings', 'LaunchArgument']],
   ['clusterId', ['LaunchArgument']],
   ['maxPlayers', ['LaunchArgument']],
@@ -299,7 +293,7 @@ function validateRustConfigConsumers(staticDefaultEntries, dynamicInstanceKeys) 
   )
   const missingByTarget = new Map()
 
-  function requireConsumer(key, target, origin) {
+  function requireConsumer(key, target, origin, section) {
     const sourceText = sourceByTarget.get(target)
     if (!sourceText) {
       const current = missingByTarget.get(target) ?? []
@@ -308,7 +302,10 @@ function validateRustConfigConsumers(staticDefaultEntries, dynamicInstanceKeys) 
       return
     }
     const fixedEvidence = fixedRustConsumerEvidence.get(`${target}:${key}`)
-    if (hasQuotedRustKey(sourceText, key) || fixedEvidence?.test(sourceText)) return
+    if (section) {
+      const sectionCall = new RegExp('append_(?:overrides|optional_section)\\s*\\(\\s*&mut lines,\\s*Section::' + section + '\\s*,\\s*config\\s*,?\\s*\\)')
+      if (sectionCall.test(sourceText)) return
+    } else if (hasQuotedRustKey(sourceText, key) || fixedEvidence?.test(sourceText)) return
     const current = missingByTarget.get(target) ?? []
     current.push(`${key}（${origin}）`)
     missingByTarget.set(target, current)
@@ -316,7 +313,7 @@ function validateRustConfigConsumers(staticDefaultEntries, dynamicInstanceKeys) 
 
   for (const entry of staticDefaultEntries) {
     if (entry.target === 'ManagerOnly') continue
-    requireConsumer(entry.key, entry.target, '静态元数据')
+    requireConsumer(entry.key, entry.target, '静态元数据', entry.section)
   }
 
   const mappedDynamicKeys = new Set(dynamicInstanceConsumerTargets.keys())
@@ -347,8 +344,7 @@ function validateRustConfigConsumers(staticDefaultEntries, dynamicInstanceKeys) 
   return { errors, consumerFiles, sourceByTarget }
 }
 
-const typesSource = parseTypeScript('src/types.ts')
-const dataSource = parseTypeScript('src/data.ts')
+const { serverConfigKeys, defaultConfigKeys } = declaredConfigKeys()
 const configPanelSource = parseTypeScript('src/ConfigPanel.tsx')
 const defaultsSource = readProjectFiles([
   'src-tauri/src/asa_config_defaults.rs',
@@ -356,10 +352,20 @@ const defaultsSource = readProjectFiles([
 ])
 const metadataSource = readProjectFile('src-tauri/src/asa_config_metadata.rs')
 
-const serverConfigKeys = getInterfaceKeys(typesSource, 'ServerConfig')
-const defaultConfigKeys = getExportedObjectKeys(dataSource, 'defaultConfig')
-const configPanelSetKeys = getStaticSetCallKeys(configPanelSource)
-const staticDefaultEntries = extractRustDefaultEntries(defaultsSource)
+const catalog = JSON.parse(readProjectFile('src/asaIniFields.json'))
+const registered = Object.entries(catalog).flatMap(([kind, fields]) =>
+  Object.entries(fields).map(([key, spec]) => ({ key, kind, ...spec, target: sectionTargets.get(spec.section) })))
+asSet(registered.map(f => f.section.toLowerCase() + '/' + f.ini.toLowerCase()), 'INI 节与键')
+const knownMaps = new Set(JSON.parse(readProjectFile('src/serverMaps.json')).map(m => m.code))
+knownMaps.add('Fjordur') // 服主提供实际 ASA 模组关卡名的兼容地图。
+for (const f of registered) {
+  if (!f.target || !f.group || !f.label || !f.help || !['booleans', 'numbers', 'texts'].includes(f.kind)
+      || f.maps?.some(code => !knownMaps.has(code))) throw new Error('INI 字段定义无效：' + f.key)
+}
+const groups = mountedIniGroups(configPanelSource)
+assertSameSet(groups, new Set(registered.map(f => f.group)), '面板已挂载功能区', 'INI 字段功能区')
+const configPanelSetKeys = asSet([...getStaticSetCallKeys(configPanelSource), ...registered.filter(f => groups.has(f.group)).map(f => f.key)], '可编辑字段')
+const staticDefaultEntries = [...extractRustDefaultEntries(defaultsSource), ...registered]
 const staticDefaultKeys = new Set(staticDefaultEntries.map((entry) => entry.key))
 const dynamicInstanceKeys = extractRustStringArray(metadataSource, 'DYNAMIC_INSTANCE_CONFIG_KEYS')
 const sensitiveExportKeys = extractRustStringArray(metadataSource, 'CONFIG_EXPORT_SENSITIVE_KEYS')

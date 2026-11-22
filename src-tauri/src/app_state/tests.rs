@@ -12,6 +12,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod ini_migration;
+
 fn test_runtime(data_dir: &Path) -> AppRuntime {
     AppRuntime {
         data_dir: Arc::new(data_dir.to_path_buf()),
@@ -33,7 +35,6 @@ fn test_instance(id: &str, status: ServerStatus) -> ServerInstance {
         mode: "PvE".to_string(),
         status,
         game_port: 7777,
-        query_port: 27015,
         players: 3,
         max_players: 30,
         install_path: format!("D:\\ASA-Server\\{id}"),
@@ -109,10 +110,44 @@ fn 启动时恢复中断的安装更新状态() {
     assert_eq!(instance.last_error, None);
     assert!(instance.skip_auto_update_on_start_once);
     assert!(instance.last_stopped_at.is_some());
-    assert_eq!(data.logs.len(), 1);
-    assert_eq!(data.logs[0].instance, "实例-asa-stale-update");
-    assert_eq!(data.logs[0].level, "warn");
-    assert!(data.logs[0].message.contains("已自动恢复为已停止"));
+    assert!(!recover_stale_update_statuses(&mut data));
+    assert_eq!(data.logs.len(), 2);
+    assert!(
+        data.logs
+            .iter()
+            .all(|line| line.instance == "实例-asa-stale-update" && line.level == "warn")
+    );
+    assert_eq!(data.logs[0].source, LogSource::Application);
+    assert_eq!(data.logs[0].message, "服务端安装/更新已停止");
+    assert_eq!(data.logs[1].source, LogSource::Server);
+    assert_eq!(data.logs[1].server_log_kind, Some(ServerLogKind::Console));
+    assert!(data.logs[1].message.contains("已自动恢复为已停止"));
+}
+
+#[test]
+fn 更新失败只在应用日志写一条摘要并为实例保留详情() {
+    let temp = tempfile::tempdir().expect("创建临时目录");
+    let runtime = test_runtime(temp.path());
+    let summary = "服务端安装/更新失败";
+    let reason = "SteamCMD 不存在";
+    let [application, console] = runtime
+        .add_update_status_logs("ASA-01", "error", summary, Some(reason))
+        .expect("记录更新结果");
+
+    assert_eq!(application.source, LogSource::Application);
+    assert_eq!(application.message, summary);
+    assert_eq!(console.source, LogSource::Server);
+    assert_eq!(console.server_log_kind, Some(ServerLogKind::Console));
+    assert_eq!(console.message, format!("{summary}：{reason}"));
+    assert_ne!(application.id, console.id);
+    assert_eq!(read_data(temp.path()).expect("读取日志").logs.len(), 2);
+
+    runtime
+        .clear_logs_by_scope(LogSource::Application, None, None)
+        .expect("清除应用摘要");
+    let remaining = runtime.query_logs(None).expect("查询实例详情");
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, console.id);
 }
 
 #[test]
@@ -148,9 +183,9 @@ fn 可清除启动自动更新一次性跳过标记() {
             .skip_auto_update_on_start_once
     );
 }
-fn available_test_ports() -> (u16, u16, u16) {
+fn available_test_ports() -> (u16, u16) {
     let mut ports = Vec::new();
-    while ports.len() < 3 {
+    while ports.len() < 2 {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("获取可用测试端口");
         let port = listener.local_addr().expect("读取测试端口").port();
         drop(listener);
@@ -159,11 +194,11 @@ fn available_test_ports() -> (u16, u16, u16) {
             ports.push(port);
         }
     }
-    (ports[0], ports[1], ports[2])
+    (ports[0], ports[1])
 }
 
 fn test_payload(install_path: &Path) -> AddInstancePayload {
-    let (game_port, query_port, rcon_port) = available_test_ports();
+    let (game_port, rcon_port) = available_test_ports();
     AddInstancePayload {
         id: None,
         name: "新增实例".to_string(),
@@ -172,12 +207,12 @@ fn test_payload(install_path: &Path) -> AddInstancePayload {
         mode: "PvE".to_string(),
         status: None,
         game_port,
-        query_port,
         players: None,
         max_players: 42,
         install_path: install_path.to_string_lossy().into_owned(),
         rcon_port,
         cluster_id: "Cluster-A".to_string(),
+        cluster_dir_override: Some(r"D:\ASA Shared\clusters".to_string()),
         server_password: "join-pass".to_string(),
         admin_password: "admin-pass".to_string(),
         auto_install: false,
@@ -194,7 +229,6 @@ fn 新增实例会立即写入默认_ark_ini() {
     let runtime = test_runtime(temp.path());
     let payload = test_payload(&install_path);
     let game_port = payload.game_port;
-    let query_port = payload.query_port;
     let rcon_port = payload.rcon_port;
 
     let instance = runtime.create_instance(payload).expect("创建实例");
@@ -217,7 +251,7 @@ fn 新增实例会立即写入默认_ark_ini() {
     assert!(game_user_settings.contains("ServerPassword=join-pass"));
     assert!(game_user_settings.contains("ServerAdminPassword=admin-pass"));
     assert!(game_user_settings.contains(&format!("Port={game_port}")));
-    assert!(game_user_settings.contains(&format!("QueryPort={query_port}")));
+    assert!(!game_user_settings.contains("QueryPort="));
     assert!(game_user_settings.contains(&format!("RCONPort={rcon_port}")));
     let server_settings_section = game_user_settings
         .split("[SessionSettings]")
@@ -245,6 +279,18 @@ fn 新增实例会立即写入默认_ark_ini() {
     assert!(engine_ini.contains("MaxClientRate=100000"));
 
     let stored_config = runtime.get_config(&instance.id).expect("读取实例配置");
+    assert!(stored_config.get("queryPort").is_none());
+    assert!(stored_config.get("visibility").is_none());
+    assert_eq!(
+        stored_config["clusterDirOverride"],
+        r"D:\ASA Shared\clusters"
+    );
+    let args = crate::ark_config::build_launch_arguments(&instance, &stored_config, &[]);
+    assert!(args.iter().any(|arg| arg == "-clusterid=Cluster-A"));
+    assert!(
+        args.iter()
+            .any(|arg| arg == r"-ClusterDirOverride=D:\ASA Shared\clusters")
+    );
     assert_eq!(
         stored_config.get("xpMultiplier").and_then(Value::as_f64),
         Some(1.5)
@@ -255,6 +301,49 @@ fn 新增实例会立即写入默认_ark_ini() {
             .and_then(Value::as_bool),
         Some(true)
     );
+}
+
+#[test]
+fn 旧实例的查询端口可以复用且不会重新写入配置() {
+    let temp = tempfile::tempdir().expect("创建临时目录");
+    let runtime = test_runtime(temp.path());
+    let install_path = temp.path().join("new-server");
+    let payload = test_payload(&install_path);
+    let mut legacy_instance = json!(test_instance("old", ServerStatus::Stopped));
+    legacy_instance["queryPort"] = json!(payload.game_port);
+    let state = json!({
+        "instances": [legacy_instance],
+        "configs": { "old": { "queryPort": payload.game_port, "clusterId": "原集群", "visibility": "private" } }
+    });
+    fs::write(
+        temp.path().join(crate::app_persistence::STATE_FILE_NAME),
+        state.to_string(),
+    )
+    .unwrap();
+    *runtime.lock().unwrap() = crate::app_persistence::read_data(temp.path()).unwrap();
+
+    let old_config = runtime.get_config("old").unwrap();
+    assert!(old_config.get("queryPort").is_none());
+    assert!(old_config.get("visibility").is_none());
+    assert_eq!(old_config["clusterId"], "原集群");
+    assert!(
+        runtime
+            .check_instance_port(payload.game_port, "gamePort")
+            .unwrap()
+            .available
+    );
+
+    let ini_dir = install_path.join("ShooterGame/Saved/Config/WindowsServer");
+    fs::create_dir_all(&ini_dir).unwrap();
+    let ini_path = ini_dir.join("GameUserSettings.ini");
+    fs::write(&ini_path, "[SessionSettings]\nQueryPort=27015\nKeep=1\n[ServerSettings]\nqueryport=27016\n[MyMod]\nQueryPort=1234\n").unwrap();
+    runtime
+        .create_instance(payload)
+        .expect("复用旧查询端口创建实例");
+    let ini = fs::read_to_string(ini_path).unwrap();
+    assert_eq!(ini.to_ascii_lowercase().matches("queryport=").count(), 1);
+    assert!(ini.contains("[MyMod]\r\nQueryPort=1234"));
+    assert!(ini.contains("Keep=1"));
 }
 
 #[test]
@@ -332,17 +421,20 @@ fn 实例配置拒绝空管理员密码() {
 }
 
 #[test]
-fn 实例配置拒绝无准入条件的私有可见性() {
-    let error = normalize_required_rcon_config(json!({
+fn 实例配置丢弃旧可见性并保留实际准入设置() {
+    let config = normalize_required_rcon_config(json!({
         "adminPassword": "ark-admin",
         "visibility": "private",
         "serverPassword": "",
         "exclusiveJoin": false,
         "whitelist": false
     }))
-    .expect_err("私有可见性必须具备加入密码或 Exclusive Join");
+    .expect("无加入密码的旧实例可正常保存");
 
-    assert!(error.contains("私有"));
+    assert!(config.get("visibility").is_none());
+    assert_eq!(config["serverPassword"], "");
+    assert_eq!(config["exclusiveJoin"], false);
+    assert_eq!(config["whitelist"], false);
 }
 
 #[test]
@@ -359,6 +451,7 @@ fn 保存配置会同步实例列表元数据() {
     config_map.insert("maxPlayers".to_string(), json!(64));
     config_map.insert("pve".to_string(), json!(false));
     config_map.insert("clusterId".to_string(), json!("Cluster-B"));
+    config_map.insert("clusterDirOverride".to_string(), json!(r"\\nas\ASA 共享"));
 
     let updated = runtime
         .save_config_and_mods(&instance.id, config, Vec::new())
@@ -370,6 +463,15 @@ fn 保存配置会同步实例列表元数据() {
     assert_eq!(stored.max_players, 64);
     assert_eq!(stored.mode, "PvP");
     assert_eq!(stored.cluster_id, "Cluster-B");
+    let mut config = runtime.get_config(&instance.id).unwrap();
+    assert_eq!(config["clusterDirOverride"], r"\\nas\ASA 共享");
+    config["clusterDirOverride"] = json!("  ");
+    assert!(
+        runtime
+            .validate_config_metadata(&instance.id, &config)
+            .unwrap_err()
+            .contains("共享目录")
+    );
 }
 
 #[test]

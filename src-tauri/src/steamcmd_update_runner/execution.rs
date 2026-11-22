@@ -3,8 +3,9 @@ use crate::steamcmd_process::kill_process_tree;
 use crate::{
     app_state::AppRuntime,
     ark_config,
-    command_events::{emit_instance_log, emit_progress, emit_progress_with_transfer},
+    command_events::{emit_progress, emit_progress_with_transfer},
     models::{JobProgress, ServerInstance},
+    server_log_events::emit_server_console_log,
     steamcmd_progress::tail_detail,
     steamcmd_update_monitor::spawn_manifest_progress_monitor,
     steamcmd_update_output::{
@@ -46,7 +47,7 @@ pub(super) async fn run_steamcmd_update(
         "正在调用 SteamCMD 安装/更新 ASA Dedicated Server",
         None,
     )?;
-    emit_instance_log(
+    emit_server_console_log(
         app,
         runtime,
         &instance.name,
@@ -79,29 +80,23 @@ pub(super) async fn run_steamcmd_update(
         );
         let readers = vec![
             spawn_command_log_reader(
-                app,
-                runtime,
-                &instance.name,
+                &progress_sink,
                 child.stdout.take(),
                 "info",
                 Arc::clone(&output_tail),
-                Some(progress_sink.clone()),
             ),
             spawn_command_log_reader(
-                app,
-                runtime,
-                &instance.name,
+                &progress_sink,
                 child.stderr.take(),
                 "error",
                 Arc::clone(&output_tail),
-                Some(progress_sink.clone()),
             ),
         ];
 
         let started_at = Instant::now();
         let status = loop {
             if cancel.load(Ordering::SeqCst) {
-                emit_instance_log(
+                emit_server_console_log(
                     app,
                     runtime,
                     &instance.name,
@@ -152,7 +147,7 @@ pub(super) async fn run_steamcmd_update(
         let transfer = transfer_snapshot(&progress_sink);
         emit_progress_with_transfer(
             app,
-            progress,
+            Some(progress),
             &instance.id,
             "verifying",
             transfer.percent,

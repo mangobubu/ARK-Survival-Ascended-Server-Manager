@@ -2,18 +2,6 @@ import type { ReactNode } from 'react'
 import { Empty } from 'antd'
 import type { ServerConfig, ServerStatus } from './types'
 
-export const mapGlyphs: Record<string, string> = {
-  'The Island': '◆',
-  'Scorched Earth': '✣',
-  Aberration: '◇',
-  'The Center': '✦',
-  Extinction: '⬡',
-  Astraeos: '✧',
-  Ragnarok: 'ᛉ',
-  Valguero: '△',
-  'Lost Colony': '◈',
-}
-
 export function Logo() {
   return (
     <div className="brand">

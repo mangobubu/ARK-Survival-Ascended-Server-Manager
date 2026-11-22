@@ -29,7 +29,6 @@ import {
   Modal,
   Pagination,
   Progress,
-  Radio,
   Segmented,
   Select,
   Space,
@@ -41,7 +40,11 @@ import {
   Typography,
   message,
 } from 'antd'
-import { activeEventOptions } from './data'
+import { activeEventOptions, getInstanceMapDisplay, getActiveModIds, serverMapsByCode } from './data'
+import { renderIniFieldGroups } from './iniFieldControls'
+import DirectoryReload from './DirectoryReload'
+import ClusterDirectoryInput from './ClusterDirectoryInput'
+import ManualModDialog from './ManualModDialog'
 import { searchCurseForgeMods } from './backendApi'
 import { arkStackableItemOptions } from './arkStackableItemOptions'
 import { openExternalLink } from './externalLinks'
@@ -90,7 +93,11 @@ interface ConfigPanelProps {
   config: ServerConfig
   mods: ModItem[]
   dirty: boolean
+  baseline: Partial<ServerConfig>
+  savedMods: ModItem[]
+  onAdopt: (config: ServerConfig, mods: ModItem[]) => void
   language: AppLanguage
+  curseforgeApiKeyConfigured: boolean
   onConfigChange: <K extends keyof ServerConfig>(key: K, value: ServerConfig[K]) => void
   onModsChange: (mods: ModItem[]) => void
   onSave: () => void
@@ -101,9 +108,9 @@ interface ConfigPanelProps {
   actionsDisabled?: boolean
 }
 
-export default function ConfigPanel({ instance, config, mods, dirty, language, onConfigChange, onModsChange, onSave, onApply, onCheckModUpdates, checkingMods = false, configOperation = null, actionsDisabled = false }: ConfigPanelProps) {
+export default function ConfigPanel({ instance, config, mods, dirty, baseline, savedMods, onAdopt, language, curseforgeApiKeyConfigured, onConfigChange, onModsChange, onSave, onApply, onCheckModUpdates, checkingMods = false, configOperation = null, actionsDisabled = false }: ConfigPanelProps) {
   const [messageApi, contextHolder] = message.useMessage()
-  const [modModalOpen, setModModalOpen] = useState(false)
+  const [modDialog, setModDialog] = useState<'manual' | 'catalog' | null>(null)
   const [itemStackModalOpen, setItemStackModalOpen] = useState(false)
   const [modSearch, setModSearch] = useState('')
   const [modSearchPage, setModSearchPage] = useState(1)
@@ -116,13 +123,12 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
   const [activeTab, setActiveTab] = useState('basic')
   const [configSearch, setConfigSearch] = useState('')
   const set = onConfigChange
+  const fields = renderIniFieldGroups(config, onConfigChange, instance)
+  const mapName = getInstanceMapDisplay(instance, language).name
   const isAberration = instance.mapCode === 'Aberration_WP'
   const isLostColony = instance.mapCode === 'LostColony_WP'
   const normalizedConfigSearch = normalizeSearchText(configSearch)
   const configSearchActive = normalizedConfigSearch.length > 0
-  const hasJoinPassword = config.serverPassword.trim().length > 0
-  const hasExclusiveAccess = config.whitelist || config.exclusiveJoin
-  const privateVisibilityNeedsAccess = config.visibility === 'private' && !hasJoinPassword && !hasExclusiveAccess
   const itemStackOverrides = config.itemStackOverrides ?? []
   const itemStackText = itemStackLanguageText[language]
   const existingModIds = useMemo(() => new Set(mods.map((mod) => mod.id)), [mods])
@@ -143,7 +149,7 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
   }
 
   useEffect(() => {
-    if (!modModalOpen) return
+    if (modDialog !== 'catalog') return
     const requestId = ++modRequestSequence.current
     let cancelled = false
     setModCatalogLoading(true)
@@ -169,7 +175,7 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [modCatalogReload, modModalOpen, modSearch, modSearchPage])
+  }, [modDialog, modCatalogReload, modSearch, modSearchPage])
 
   const openItemStackModal = () => {
     setItemStackModalOpen(true)
@@ -181,12 +187,12 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
     setModCatalog(EMPTY_CURSEFORGE_RESULT)
     setModCatalogError('')
     setSelectedCatalogMods([])
-    setModModalOpen(true)
+    setModDialog(curseforgeApiKeyConfigured ? 'catalog' : 'manual')
   }
 
   const closeModModal = () => {
     modRequestSequence.current += 1
-    setModModalOpen(false)
+    setModDialog(null)
   }
 
   const toggleCatalogMod = (item: CurseForgeModSummary) => {
@@ -208,8 +214,8 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
     })
   }
 
-  const addSelectedMods = () => {
-    const additions: ModItem[] = selectedCatalogMods
+  const addMods = (items: Pick<ModItem, 'id' | 'name' | 'version' | 'size'>[]) => {
+    const additions: ModItem[] = items
       .filter((item) => !existingModIds.has(item.id))
       .map((item) => ({
         id: item.id,
@@ -235,41 +241,25 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
   const basicTab = (
     <AccordionGroup forceExpand={configSearchActive}>
       <SectionCard title="网络与远程管理" icon={<ApartmentOutlined />}>
+        {fields['网络与远程管理']}
         <Field label="服务器名称" tip="[SessionSettings] SessionName" wide><Input value={config.sessionName} onChange={(e) => set('sessionName', e.target.value)} /></Field>
         <div className="field-pair">
           <Field label="游戏端口" tip="[SessionSettings] Port"><NumberField value={config.gamePort} min={1024} max={65535} onChange={(v) => set('gamePort', v)} /></Field>
-          <Field label="查询端口" tip="Steam 查询端口"><NumberField value={config.queryPort} min={1024} max={65535} onChange={(v) => set('queryPort', v)} /></Field>
+          <Field label="RCON 端口"><NumberField value={config.rconPort} min={1024} max={65535} onChange={(v) => set('rconPort', v)} /></Field>
         </div>
         <Field label="RCON 远程控制" tip="管理器需要通过 RCON 判断启动完成并执行保存、停止命令"><Switch checked disabled /></Field>
-        <Field label="RCON 端口"><NumberField value={config.rconPort} min={1024} max={65535} onChange={(v) => set('rconPort', v)} /></Field>
-        <Field label="加入服务器密码"><Input.Password value={config.serverPassword} onChange={(e) => set('serverPassword', e.target.value)} placeholder="留空表示无密码" /></Field>
+        <Field label="加入服务器密码" tip="ServerPassword，玩家加入时需要输入的密码"><Input.Password value={config.serverPassword} onChange={(e) => set('serverPassword', e.target.value)} placeholder="留空表示无密码" /></Field>
         <Field label="管理员密码" tip="必填，用于 RCON 状态探测与安全停服"><Input.Password value={config.adminPassword} status={config.adminPassword.trim() ? undefined : 'error'} onChange={(e) => set('adminPassword', e.target.value)} placeholder="必填" /></Field>
         <Field label="观察者密码"><Input.Password value={config.spectatorPassword} onChange={(e) => set('spectatorPassword', e.target.value)} placeholder="留空表示不启用" /></Field>
-        <Field
-          label="服务器可见性"
-          tip="ASA 官方 Server configuration 没有独立的免密码隐藏服务器参数；私有模式必须配合加入密码或 Exclusive Join 白名单才有真实准入效果。"
-        >
-          <Radio.Group
-            value={config.visibility}
-            onChange={(e) => set('visibility', e.target.value)}
-            optionType="button"
-            buttonStyle="solid"
-            options={[{ label: '公开', value: 'public' }, { label: '私有', value: 'private' }]}
-          />
+        <Field label="集群 ID" tip="-clusterid" wide><Input aria-label="集群 ID" value={config.clusterId} onChange={(e) => set('clusterId', e.target.value)} /></Field>
+        <Field label="集群共享目录" tip="-ClusterDirOverride 指向同一集群所有实例共用的目录" wide>
+          <ClusterDirectoryInput value={config.clusterDirOverride} onChange={(v) => set('clusterDirOverride', v)} />
         </Field>
-        {privateVisibilityNeedsAccess && (
-          <Alert
-            type="error"
-            showIcon
-            title="私有可见性需要加入密码或 Exclusive Join"
-            description="仅选择“私有”不会产生一个免密码且不可直连的 ASA 服务端；不设置加入密码、不启用白名单时，拿到服务器地址的玩家仍可能加入。"
-          />
-        )}
-        <Field label="集群名称 Cluster ID" wide><Input value={config.clusterId} onChange={(e) => set('clusterId', e.target.value)} /></Field>
         <Field label="允许跨服传送"><Switch checked={config.crossTransfer} onChange={(v) => set('crossTransfer', v)} /></Field>
       </SectionCard>
 
       <SectionCard title="游戏规则与倍率" icon={<SafetyCertificateOutlined />}>
+        {fields['游戏规则与倍率']}
         <div className="field-pair">
           <Field label="游戏模式"><Segmented value={config.pve ? 'pve' : 'pvp'} onChange={(v) => set('pve', v === 'pve')} options={[{ label: 'PvE', value: 'pve' }, { label: 'PvP', value: 'pvp' }]} /></Field>
           <Field label="最大玩家"><NumberField value={config.maxPlayers} min={1} max={250} onChange={(v) => set('maxPlayers', v)} /></Field>
@@ -292,7 +282,12 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
         <Field label="PvE 飞行生物叼取"><Switch checked={config.flyerCarry} onChange={(v) => set('flyerCarry', v)} /></Field>
       </SectionCard>
 
+      <SectionCard title="登录公告" icon={<SettingOutlined />} note="GameUserSettings.ini · MessageOfTheDay">
+        {fields['登录公告']}
+      </SectionCard>
+
       <SectionCard title="聊天与玩家体验" icon={<SafetyCertificateOutlined />} note="ServerSettings / Game.ini">
+        {fields['聊天与玩家体验']}
         <Field label="全局语音" tip="GlobalVoiceChat；开启后语音不受距离限制"><Switch checked={config.globalVoiceChat} onChange={(v) => set('globalVoiceChat', v)} /></Field>
         <Field label="附近文字聊天" tip="ProximityChat；开启后文字聊天按附近距离传播"><Switch checked={config.proximityChat} onChange={(v) => set('proximityChat', v)} /></Field>
         <Field label="显示玩家加入通知" tip="反向写入 DontAlwaysNotifyPlayerJoined；开启本项会写入 DontAlwaysNotifyPlayerJoined=False"><Switch checked={config.showPlayerJoinNotifications} onChange={(v) => set('showPlayerJoinNotifications', v)} /></Field>
@@ -324,6 +319,7 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
       </SectionCard>
 
       <SectionCard title="资源、物品与战利品" icon={<CloudSyncOutlined />} note="常用倍率">
+        {fields['资源、物品与战利品']}
         <Field label="资源玩家刷新半径"><NumberField value={config.resourceNoReplenishRadiusPlayers} min={0.01} max={100} step={0.1} onChange={(v) => set('resourceNoReplenishRadiusPlayers', v)} addonAfter="x" /></Field>
         <Field label="资源建筑刷新半径"><NumberField value={config.resourceNoReplenishRadiusStructures} min={0.01} max={100} step={0.1} onChange={(v) => set('resourceNoReplenishRadiusStructures', v)} addonAfter="x" /></Field>
         <Field label="作物生长速度"><NumberField value={config.cropGrowthSpeedMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('cropGrowthSpeedMultiplier', v)} addonAfter="x" /></Field>
@@ -434,7 +430,12 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
         <Field label="野生生物食物消耗" tip="WildDinoCharacterFoodDrainMultiplier"><NumberField value={config.wildDinoFoodDrainMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('wildDinoFoodDrainMultiplier', v)} addonAfter="x" /></Field>
       </SectionCard>
 
+      <SectionCard title="玩家每级属性成长" icon={<SettingOutlined />} note="Game.ini">
+        {fields['玩家每级属性成长']}
+      </SectionCard>
+
       <SectionCard title="经验与制作" icon={<SettingOutlined />} note="Game.ini">
+        {fields['经验与制作']}
         <Field label="通用经验倍率" tip="GenericXPMultiplier"><NumberField value={config.genericXpMultiplier} min={0} max={1000} step={0.1} onChange={(v) => set('genericXpMultiplier', v)} addonAfter="x" /></Field>
         <Field label="采集经验倍率" tip="HarvestXPMultiplier"><NumberField value={config.harvestXpMultiplier} min={0} max={1000} step={0.1} onChange={(v) => set('harvestXpMultiplier', v)} addonAfter="x" /></Field>
         <Field label="击杀经验倍率" tip="KillXPMultiplier"><NumberField value={config.killXpMultiplier} min={0} max={1000} step={0.1} onChange={(v) => set('killXpMultiplier', v)} addonAfter="x" /></Field>
@@ -450,6 +451,7 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
       </SectionCard>
 
       <SectionCard title="建筑、部落与衰减" icon={<ApartmentOutlined />} note="Game.ini / ServerSettings">
+        {fields['建筑、部落与衰减']}
         <div className="field-pair">
           <Field label="范围内建筑上限"><NumberField value={config.structureLimit} min={100} max={100000} step={100} onChange={(v) => set('structureLimit', v)} /></Field>
           <Field label="平台建筑倍率"><NumberField value={config.platformStructureMultiplier} min={0.1} max={10} step={0.1} onChange={(v) => set('platformStructureMultiplier', v)} addonAfter="x" /></Field>
@@ -489,7 +491,16 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
         <Field label="取消冷冻舱冷却"><Switch checked={config.disableCryopodCooldown} onChange={(v) => set('disableCryopodCooldown', v)} /></Field>
       </SectionCard>
 
+      <SectionCard title="低温医院" icon={<BugOutlined />} note="GameUserSettings.ini">
+        {fields['低温医院']}
+      </SectionCard>
+
+      <SectionCard title="生物堆叠检测" icon={<BugOutlined />} note="按 INI 文件分别编辑">
+        {fields['生物堆叠检测']}
+      </SectionCard>
+
       <SectionCard title="生物、飞行与冷冻舱" icon={<BugOutlined />} note="GameUserSettings.ini / Game.ini / 启动参数">
+        {fields['生物、飞行与冷冻舱']}
         <Field label="玩家/非飞行生物速度升级" tip="bAllowSpeedLeveling；允许玩家与非飞行生物将属性点投入移动速度，ASA 中飞行生物速度升级也依赖此开关">
           <Switch checked={config.allowSpeedLeveling} onChange={(v) => set('allowSpeedLeveling', v)} />
         </Field>
@@ -508,6 +519,7 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
       </SectionCard>
 
       <SectionCard title="玩家、疾病与部落" icon={<SafetyCertificateOutlined />} note="服务器规则">
+        {fields['玩家、疾病与部落']}
         <Field label="踢出挂机玩家"><Switch checked={config.enableIdlePlayerKick} onChange={(v) => set('enableIdlePlayerKick', v)} /></Field>
         <Field label="挂机踢出时间"><NumberField value={config.kickIdlePlayersPeriod} min={60} max={86400} step={60} onChange={(v) => set('kickIdlePlayersPeriod', v)} addonAfter="秒" /></Field>
         <Field label="启用疾病"><Switch checked={config.enableDiseases} onChange={(v) => set('enableDiseases', v)} /></Field>
@@ -518,6 +530,7 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
       </SectionCard>
 
       <SectionCard title="离线保护与衰减" icon={<HistoryOutlined />} note="ServerSettings">
+        {fields['离线保护与衰减']}
         <Field label="启用离线突袭保护" tip="PreventOfflinePvP"><Switch checked={config.preventOfflinePvP} onChange={(v) => set('preventOfflinePvP', v)} /></Field>
         <Field label="离线保护生效延迟" tip="PreventOfflinePvPInterval；部落最后一名玩家离线后等待的秒数">
           <NumberField disabled={!config.preventOfflinePvP} value={config.preventOfflinePvPInterval} min={0} max={86400} step={60} onChange={(v) => set('preventOfflinePvPInterval', v)} addonAfter="秒" />
@@ -531,6 +544,7 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
       </SectionCard>
 
       <SectionCard title="准入与跨服传输" icon={<SafetyCertificateOutlined />} note="集群安全">
+        {fields['准入与跨服传输']}
         <Field label="仅白名单玩家"><Switch checked={config.whitelist} onChange={(v) => set('whitelist', v)} /></Field>
         <Field label="启用 Exclusive Join"><Switch checked={config.exclusiveJoin} onChange={(v) => set('exclusiveJoin', v)} /></Field>
         <div className="transfer-grid">
@@ -550,13 +564,13 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
         <Field label="物品上传过期"><NumberField value={config.tributeItemExpirationSeconds} min={0} max={31536000} step={3600} onChange={(v) => set('tributeItemExpirationSeconds', v)} addonAfter="秒" /></Field>
         <Field label="贡品生物数量上限" tip="MaxTributeDinos；低于官方默认值 20 会被服务端回退，高于社区验证上限 273 可能损坏集群数据"><NumberField value={config.maxTributeDinos} min={20} max={273} onChange={(v) => set('maxTributeDinos', v)} /></Field>
         <Field label="贡品物品数量上限" tip="MaxTributeItems；低于官方默认值 50 会被服务端回退，高于社区验证上限 154 可能损坏集群数据"><NumberField value={config.maxTributeItems} min={50} max={154} onChange={(v) => set('maxTributeItems', v)} /></Field>
-        <Field label="集群共享目录" wide><Input value={config.clusterDirOverride} onChange={(e) => set('clusterDirOverride', e.target.value)} /></Field>
         <Field label="禁用非集群传输路径"><Switch checked={config.noTransferFromFiltering} onChange={(v) => set('noTransferFromFiltering', v)} /></Field>
         <Alert type="warning" showIcon title="跨服集群应统一 Cluster ID，并显式设置上传/下载规则。" />
       </SectionCard>
 
-      {(isAberration || isLostColony) && (
-        <SectionCard title={`${instance.map} 专属设置`} icon={<SettingOutlined />} note="仅当前地图生效">
+      {(isAberration || isLostColony || Boolean(fields['地图专属']?.length)) && (
+        <SectionCard title={`${mapName} 专属设置`} icon={<SettingOutlined />} note="仅当前地图生效">
+          {fields['地图专属']}
           {isAberration && (
             <Field label="允许下载非原生生物" tip="CrossARKAllowForeignDinoDownloads；仅 Aberration 的原生生物限制使用">
               <Switch checked={config.crossArkAllowForeignDinoDownloads} onChange={(v) => set('crossArkAllowForeignDinoDownloads', v)} />
@@ -582,6 +596,7 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
   const launchArgs = useMemo(() => [
     `-port=${config.gamePort}`,
     `-WinLiveMaxPlayers=${config.maxPlayers}`,
+    config.multiHomeEnabled && !/(?:^|\s)-multihome(?:=|\s|$)/i.test(config.customLaunchArgs) && '-MULTIHOME',
     config.useAllCores && '-USEALLAVAILABLECORES',
     config.noBattlEye && '-NoBattlEye',
     config.noDinos && '-NoDinos',
@@ -601,8 +616,8 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
     config.gbUsageToForceRestart > 0 && `-GBUsageToForceRestart=${config.gbUsageToForceRestart}`,
     config.serverPlatform && `-ServerPlatform=${config.serverPlatform}`,
     config.activeEvent && `-ActiveEvent=${config.activeEvent}`,
-    config.clusterId && `-clusterid=${config.clusterId}`,
-    config.clusterDirOverride && `-ClusterDirOverride="${config.clusterDirOverride}"`,
+    config.clusterId?.trim() && `-clusterid=${config.clusterId.trim()}`,
+    config.clusterId?.trim() && config.clusterDirOverride?.trim() && `-ClusterDirOverride="${config.clusterDirOverride.trim()}"`,
     config.useDynamicConfig && '-UseDynamicConfig',
     config.useDynamicConfig && config.customDynamicConfigUrl && `-CustomDynamicConfigUrl="${config.customDynamicConfigUrl}"`,
     config.serverGameLog && '-servergamelog',
@@ -672,8 +687,8 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
       <SectionCard title="启动参数预览" icon={<CodeOutlined />} note="实时生成">
         <Field label="额外启动参数" wide><Input.TextArea rows={3} value={config.customLaunchArgs} onChange={(e) => set('customLaunchArgs', e.target.value)} /></Field>
         <div className="code-preview">
-          <span>ShooterGameServer.exe {instance.mapCode}</span>
-          <span>?SessionName={encodeURIComponent(config.sessionName)}?QueryPort={config.queryPort}?RCONPort={config.rconPort}</span>
+          <span>ArkAscendedServer.exe {instance.mapCode}</span>
+          <span>?listen?SessionName={encodeURIComponent(config.sessionName)}?RCONPort={config.rconPort}</span>
           <span>{launchArgs}</span>
         </div>
         <Alert type="warning" showIcon title="性能参数没有通用最优值。禁用冬眠等选项可能显著提高资源占用。" />
@@ -733,7 +748,8 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
         <Field label="运行中仅通知"><Switch defaultChecked /></Field>
       </SectionCard>
       <SectionCard title="生成的 ActiveMods" icon={<CodeOutlined />} note="GameUserSettings.ini">
-        <div className="code-preview code-preview--single">ActiveMods={mods.filter((mod) => mod.enabled).map((mod) => mod.id).join(',') || '(未启用 MOD)'}</div>
+        <div className="code-preview code-preview--single">ActiveMods={getActiveModIds(instance.mapCode, mods).join(',') || '(未启用 MOD)'}</div>
+        {serverMapsByCode.get(instance.mapCode)?.requiredMod && <Paragraph>地图所需 MOD {serverMapsByCode.get(instance.mapCode)?.requiredMod} 随实例启动加载。</Paragraph>}
         <Paragraph type="secondary">ASA 使用 CurseForge MOD ID。管理器保存时会按当前顺序写入 <code>[ServerSettings]</code>。</Paragraph>
       </SectionCard>
     </AccordionGroup>
@@ -742,6 +758,7 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
   const logsTab = (
     <AccordionGroup className="log-settings-layout" forceExpand={configSearchActive}>
       <SectionCard title="服务端日志参数" icon={<FileSearchOutlined />} note="启动参数">
+        {fields['服务端日志参数']}
         <Field label="启用 Server Game Log"><Switch checked={config.serverGameLog} onChange={(v) => set('serverGameLog', v)} /></Field>
         <Field label="输出部落日志到 RCON"><Switch checked={config.serverGameLogIncludeTribe} onChange={(v) => set('serverGameLogIncludeTribe', v)} /></Field>
         <Field label="管理员命令审计"><Switch checked={config.adminLogging} onChange={(v) => set('adminLogging', v)} /></Field>
@@ -786,7 +803,7 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
     <div className="config-panel">
       {contextHolder}
       <div className="config-panel__title">
-        <div className="config-title-text"><span className="ark-mark">✣</span><span>实例配置编辑</span><span className="config-title-separator">/</span><strong>{instance.name}</strong><span>·</span><span>{instance.map}</span></div>
+        <div className="config-title-text"><span className="ark-mark">✣</span><span>实例配置编辑</span><span className="config-title-separator">/</span><strong>{instance.name}</strong><span>·</span><span>{mapName}</span></div>
         <Space>
           {dirty && <Tag color="gold">有未保存修改</Tag>}
           <Tag color={instance.status === 'running' ? 'success' : instance.status === 'error' ? 'error' : ['starting', 'stopping', 'updating', 'backingUp'].includes(instance.status) ? 'processing' : 'default'}>
@@ -813,6 +830,7 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
       <Tabs activeKey={activeTabKey} onChange={setActiveTab} items={tabsWithSearchState} />
       <div className="panel-footer-actions">
         <div className="panel-footer-actions__buttons">
+          <DirectoryReload key={instance.id} instance={instance} config={config} baseline={baseline} mods={mods} savedMods={savedMods} onAdopt={onAdopt} disabled={!!actionsDisabled}/>
           <Button loading={configOperation === 'save'} disabled={actionsDisabled} onClick={onSave}>仅保存配置</Button>
           <Button type="primary" icon={<ReloadOutlined />} loading={configOperation === 'apply'} disabled={actionsDisabled} onClick={onApply}>保存并应用重启</Button>
         </div>
@@ -825,11 +843,23 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
         onChange={(next) => set('itemStackOverrides', next)}
         onClose={() => setItemStackModalOpen(false)}
       />
+      {modDialog === 'manual' && (
+        <ManualModDialog
+          existingIds={existingModIds}
+          onAdd={ids => addMods(ids.map(id => ({
+            id,
+            name: `MOD ${id}`,
+            version: '等待检测',
+            size: '未知大小',
+          })))}
+          onCancel={closeModModal}
+        />
+      )}
       <Modal
         className="curseforge-mod-dialog"
         centered
         destroyOnHidden
-        open={modModalOpen}
+        open={modDialog === 'catalog'}
         title={(
           <div className="curseforge-mod-dialog__title">
             <BugOutlined />
@@ -846,7 +876,7 @@ export default function ConfigPanel({ instance, config, mods, dirty, language, o
             type="primary"
             icon={<PlusOutlined />}
             disabled={selectedCatalogMods.length === 0}
-            onClick={addSelectedMods}
+            onClick={() => addMods(selectedCatalogMods)}
           >
             添加 {selectedCatalogMods.length > 0 ? `${selectedCatalogMods.length} 个 MOD` : '所选 MOD'}
           </Button>,

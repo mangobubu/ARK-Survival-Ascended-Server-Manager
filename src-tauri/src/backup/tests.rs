@@ -11,7 +11,6 @@ fn instance(root: &Path) -> ServerInstance {
         mode: "PvE".to_string(),
         status: ServerStatus::Stopped,
         game_port: 7777,
-        query_port: 27015,
         players: 0,
         max_players: 30,
         install_path: root.to_string_lossy().into_owned(),

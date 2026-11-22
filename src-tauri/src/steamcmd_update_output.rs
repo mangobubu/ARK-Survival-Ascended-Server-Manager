@@ -1,7 +1,9 @@
 use crate::{
     app_state::{AppRuntime, now_millis},
-    command_events::{emit_instance_log, publish_sync_event_best_effort},
+    command_events::publish_sync_event_best_effort,
     models::{JobProgress, ServerInstance},
+    server_log_events::emit_server_console_log,
+    steamcmd_process::read_output_lines,
     steamcmd_progress::{
         ParsedSteamCmdProgress, SteamCmdProgressTracker, TransferSnapshot,
         parse_steamcmd_progress_line, remember_tail,
@@ -14,11 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, ipc::Channel};
-use tokio::{
-    io::{AsyncRead, AsyncReadExt},
-    task::JoinHandle,
-    time::timeout,
-};
+use tokio::{io::AsyncRead, task::JoinHandle, time::timeout};
 
 #[derive(Clone)]
 pub(crate) struct SteamCmdProgressSink {
@@ -48,19 +46,11 @@ impl SteamCmdProgressSink {
     }
 }
 
-fn handle_steamcmd_progress_line(sink: &SteamCmdProgressSink, line: &str) -> bool {
-    let Some(parsed) = parse_steamcmd_progress_line(line) else {
-        return false;
-    };
-    emit_steamcmd_transfer_progress(sink, parsed, Some(line.to_string()), false);
-    true
-}
-
 pub(crate) fn emit_steamcmd_transfer_progress(
     sink: &SteamCmdProgressSink,
     parsed: ParsedSteamCmdProgress,
     detail: Option<String>,
-    force_emit: bool,
+    from_manifest: bool,
 ) {
     let now = Instant::now();
     let (snapshot, should_emit, progress_log) = match sink.tracker.lock() {
@@ -71,13 +61,13 @@ pub(crate) fn emit_steamcmd_transfer_progress(
             &parsed.phase,
             &parsed.message,
             now,
-            force_emit,
+            from_manifest,
         ),
         Err(_) => return,
     };
 
-    if let Some(message) = progress_log {
-        let _ = emit_instance_log(
+    if from_manifest && let Some(message) = progress_log {
+        let _ = emit_server_console_log(
             &sink.app,
             &sink.runtime,
             &sink.instance_name,
@@ -110,107 +100,44 @@ pub(crate) fn transfer_snapshot(sink: &SteamCmdProgressSink) -> TransferSnapshot
         .unwrap_or_default()
 }
 
-fn handle_command_output_line(
-    app: &AppHandle,
-    runtime: &AppRuntime,
-    instance_name: &str,
-    level: &'static str,
-    tail: &Arc<Mutex<VecDeque<String>>>,
-    progress: Option<&SteamCmdProgressSink>,
-    line: &str,
-) {
-    let line = line.trim();
-    if line.is_empty() {
-        return;
-    }
-    remember_tail(tail, line);
-
-    if progress
-        .map(|sink| handle_steamcmd_progress_line(sink, line))
-        .unwrap_or(false)
-    {
-        return;
-    }
-
-    let _ = emit_instance_log(app, runtime, instance_name, level, line);
-}
-
 pub(crate) fn spawn_command_log_reader<R>(
-    app: &AppHandle,
-    runtime: &AppRuntime,
-    instance_name: &str,
+    sink: &SteamCmdProgressSink,
     stream: Option<R>,
     level: &'static str,
     tail: Arc<Mutex<VecDeque<String>>>,
-    progress: Option<SteamCmdProgressSink>,
 ) -> Option<JoinHandle<()>>
 where
     R: AsyncRead + Unpin + Send + 'static,
 {
     let stream = stream?;
-    let app = app.clone();
-    let runtime = runtime.clone();
-    let instance_name = instance_name.to_string();
+    let sink = sink.clone();
     Some(tokio::spawn(async move {
-        let mut stream = stream;
-        let mut buffer = [0_u8; 4096];
-        let mut pending = Vec::new();
-
-        loop {
-            let read = match stream.read(&mut buffer).await {
-                Ok(0) => break,
-                Ok(read) => read,
-                Err(_) => break,
-            };
-            for byte in &buffer[..read] {
-                if *byte == b'\r' || *byte == b'\n' {
-                    let line = String::from_utf8_lossy(&pending);
-                    handle_command_output_line(
-                        &app,
-                        &runtime,
-                        &instance_name,
-                        level,
-                        &tail,
-                        progress.as_ref(),
-                        &line,
-                    );
-                    pending.clear();
-                } else {
-                    pending.push(*byte);
-                    if pending.len() > 8192 {
-                        let line = String::from_utf8_lossy(&pending);
-                        handle_command_output_line(
-                            &app,
-                            &runtime,
-                            &instance_name,
-                            level,
-                            &tail,
-                            progress.as_ref(),
-                            &line,
-                        );
-                        pending.clear();
-                    }
-                }
+        let result = read_output_lines(stream, |line| {
+            remember_tail(&tail, line);
+            let _ =
+                emit_server_console_log(&sink.app, &sink.runtime, &sink.instance_name, level, line);
+            if let Some(parsed) = parse_steamcmd_progress_line(line) {
+                emit_steamcmd_transfer_progress(&sink, parsed, Some(line.to_string()), false);
             }
-        }
-
-        if !pending.is_empty() {
-            let line = String::from_utf8_lossy(&pending);
-            handle_command_output_line(
-                &app,
-                &runtime,
-                &instance_name,
-                level,
-                &tail,
-                progress.as_ref(),
-                &line,
+        })
+        .await;
+        if let Err(error) = result {
+            let _ = emit_server_console_log(
+                &sink.app,
+                &sink.runtime,
+                &sink.instance_name,
+                "warn",
+                &format!("读取 SteamCMD 输出失败：{error}"),
             );
         }
     }))
 }
 
 pub(crate) async fn wait_for_log_readers(readers: Vec<Option<JoinHandle<()>>>) {
-    for reader in readers.into_iter().flatten() {
-        let _ = timeout(Duration::from_secs(2), reader).await;
+    for mut reader in readers.into_iter().flatten() {
+        if timeout(Duration::from_secs(2), &mut reader).await.is_err() {
+            reader.abort();
+            let _ = reader.await;
+        }
     }
 }

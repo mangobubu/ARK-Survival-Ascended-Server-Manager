@@ -10,6 +10,10 @@ pub enum AsaConfigTarget {
     ManagerOnly,
     LaunchArgument,
     GameUserSettingsServerSettings,
+    GameUserSettingsSessionSettings,
+    GameUserSettingsMultiHome,
+    GameUserSettingsRagnarok,
+    GameUserSettingsMessageOfTheDay,
     GameIniShooterGameMode,
     EngineIniIpNetDriver,
 }
@@ -21,6 +25,7 @@ pub enum AsaConfigDefaultValue {
     F64(f64),
     Text(&'static str),
     EmptyArray,
+    Inherited,
 }
 
 impl AsaConfigDefaultValue {
@@ -31,6 +36,7 @@ impl AsaConfigDefaultValue {
             Self::F64(value) => Value::Number(Number::from_f64(value).unwrap_or_else(|| 0.into())),
             Self::Text(value) => Value::String(value.to_string()),
             Self::EmptyArray => Value::Array(Vec::new()),
+            Self::Inherited => Value::Null,
         }
     }
 }
@@ -79,7 +85,6 @@ pub const DYNAMIC_INSTANCE_CONFIG_KEYS: &[&str] = &[
     "serverPassword",
     "adminPassword",
     "gamePort",
-    "queryPort",
     "rconPort",
     "clusterId",
     "maxPlayers",
@@ -89,12 +94,28 @@ pub const DYNAMIC_INSTANCE_CONFIG_KEYS: &[&str] = &[
 
 pub fn apply_static_defaults(map: &mut Map<String, Value>) {
     for item in config_defaults() {
-        map.insert(item.key.to_string(), item.value.to_json());
+        if !matches!(item.value, AsaConfigDefaultValue::Inherited) {
+            map.insert(item.key.to_string(), item.value.to_json());
+        }
     }
 }
 
 pub fn is_sensitive_export_key(key: &str) -> bool {
-    CONFIG_EXPORT_SENSITIVE_KEYS.contains(&key)
+    let name = key.trim().trim_start_matches(['+', '-', '!', '.']).trim();
+    let normalized = name.to_ascii_lowercase().replace(['_', '-'], "");
+    CONFIG_EXPORT_SENSITIVE_KEYS
+        .iter()
+        .any(|s| s.eq_ignore_ascii_case(name))
+        || [
+            "password",
+            "apikey",
+            "accesskey",
+            "secretkey",
+            "token",
+            "clientsecret",
+        ]
+        .iter()
+        .any(|suffix| normalized.ends_with(suffix))
 }
 
 pub fn config_metadata() -> AsaConfigMetadataDocument {
@@ -157,7 +178,6 @@ mod tests {
             "serverPassword",
             "adminPassword",
             "gamePort",
-            "queryPort",
             "rconPort",
             "clusterId",
             "maxPlayers",

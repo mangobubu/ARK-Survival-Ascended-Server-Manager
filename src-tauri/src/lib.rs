@@ -10,6 +10,7 @@ mod app_logs;
 mod app_persistence;
 mod app_state;
 mod ark_config;
+mod ark_config_disk;
 mod ark_config_game_user_settings;
 mod ark_config_ini;
 mod ark_config_ini_merge;
@@ -18,6 +19,7 @@ mod ark_config_mods;
 mod ark_config_values;
 mod asa_config_defaults;
 mod asa_config_metadata;
+mod asa_server_api;
 mod asa_server_process;
 mod backup;
 mod command_events;
@@ -56,6 +58,7 @@ mod server_log_cleanup;
 mod server_log_events;
 mod server_log_reader;
 mod server_player_events;
+mod server_maps;
 mod server_rcon;
 mod server_version;
 mod settings_commands;
@@ -161,6 +164,7 @@ pub fn run() {
             instance_config_commands::check_mod_updates,
             curseforge::search_curseforge_mods,
             commands::install_or_update_instance,
+            asa_server_api::deploy_server_api,
             commands::start_instance,
             commands::stop_instance,
             commands::restart_instance,

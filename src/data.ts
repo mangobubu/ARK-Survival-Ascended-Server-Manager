@@ -1,4 +1,6 @@
+import { inheritedIniDefaults } from './asaIniFields'
 import type { GlobalSettings, LogLine, ModItem, ServerConfig, ServerInstance } from './types'
+import serverMapOptions from './serverMaps.json'
 
 export const defaultGlobalSettings: GlobalSettings = {
   steamCmdPath: 'C:\\SteamCMD',
@@ -43,17 +45,22 @@ export const defaultGlobalSettings: GlobalSettings = {
 
 export const initialInstances: ServerInstance[] = []
 
-export const serverMapOptions = [
-  { name: 'The Island', zhName: '孤岛', code: 'TheIsland_WP' },
-  { name: 'Scorched Earth', zhName: '焦土', code: 'ScorchedEarth_WP' },
-  { name: 'The Center', zhName: '中心岛', code: 'TheCenter_WP' },
-  { name: 'Aberration', zhName: '畸变', code: 'Aberration_WP' },
-  { name: 'Extinction', zhName: '灭绝', code: 'Extinction_WP' },
-  { name: 'Astraeos', zhName: '阿斯特拉奥斯', code: 'Astraeos_WP' },
-  { name: 'Ragnarok', zhName: '仙境', code: 'Ragnarok_WP' },
-  { name: 'Valguero', zhName: '瓦尔盖罗', code: 'Valguero_WP' },
-  { name: 'Lost Colony', zhName: '失落殖民地', code: 'LostColony_WP' },
-]
+export { serverMapOptions }
+export const serverMapsByCode = new Map(serverMapOptions.map((map) => [map.code, map]))
+
+export function getActiveModIds(mapCode: string, mods: ModItem[]) {
+  const required = serverMapsByCode.get(mapCode)?.requiredMod
+  const enabled = mods.filter(mod => mod.enabled).map(mod => mod.id.trim()).filter(Boolean)
+  return required ? [required, ...enabled.filter(id => id !== required)] : enabled
+}
+
+export function getInstanceMapDisplay(instance: ServerInstance, language: GlobalSettings['language']) {
+  const map = serverMapsByCode.get(instance.mapCode)
+  return {
+    name: (language === 'zh-CN' ? map?.zhName : map?.name) ?? instance.map,
+    glyph: map?.glyph ?? '◆',
+  }
+}
 
 export const activeEventOptions = [
   {
@@ -91,8 +98,9 @@ export const initialLogs: LogLine[] = []
 export const initialMods: ModItem[] = []
 
 export const defaultConfig: ServerConfig = {
-  sessionName: '方舟进化 · 孤岛生存', serverPassword: '', spectatorPassword: '', adminPassword: '', gamePort: 7777, queryPort: 27015,
-  rconEnabled: true, rconPort: 32330, visibility: 'public', clusterId: 'Boat-ASA-Cluster', crossTransfer: true, maxPlayers: 30,
+  ...inheritedIniDefaults,
+  sessionName: '方舟进化 · 孤岛生存', serverPassword: '', spectatorPassword: '', adminPassword: '', gamePort: 7777,
+  rconEnabled: true, rconPort: 32330, clusterId: 'Boat-ASA-Cluster', crossTransfer: true, maxPlayers: 30,
   pve: true, hardcore: false, disableFriendlyFire: false, disableFriendlyFirePvP: false, enablePvPGamma: true, allowHitMarkers: true,
   allowHideDamageSourceFromLogs: true, globalVoiceChat: false, proximityChat: false, preventSpawnAnimations: false,
   serverForceNoHud: false, showFloatingDamageText: false, showPlayerJoinNotifications: true,

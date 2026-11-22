@@ -11,18 +11,14 @@ pub(crate) fn take_exited_instance_process(
     runtime: &AppRuntime,
     instance_id: &str,
 ) -> Result<Option<ExitStatus>, String> {
-    let exit_status = {
-        let mut processes = runtime.lock_processes()?;
-        if let Some(child) = processes.get_mut(instance_id) {
-            child
-                .try_wait()
-                .map_err(|error| format!("刷新进程状态失败：{error}"))?
-        } else {
-            None
-        }
+    let mut processes = runtime.lock_processes()?;
+    let Some(process) = processes.get_mut(instance_id) else {
+        return Ok(None);
     };
+    let exit_status = process
+        .try_wait()
+        .map_err(|error| format!("刷新进程状态失败：{error}"))?;
     if exit_status.is_some() {
-        let mut processes = runtime.lock_processes()?;
         processes.remove(instance_id);
     }
     Ok(exit_status)

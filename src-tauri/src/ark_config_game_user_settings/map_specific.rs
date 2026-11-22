@@ -77,6 +77,23 @@ fn append_lost_colony_settings(lines: &mut Vec<String>, config: &Value) {
     ]);
 }
 
+pub(crate) fn is_map_setting(key: &str) -> bool {
+    matches!(
+        key,
+        "crossarkallowforeigndinodownloads"
+            | "limitbunkerspertribe"
+            | "allowbunkersinpreventionzones"
+            | "allowridingdinosinsidebunkers"
+            | "allowbunkermodulesaboveground"
+            | "allowdinoaiinsidebunkers"
+            | "allowbunkermodulesinpreventionzones"
+            | "limitbunkerspertribenum"
+            | "mindistancebetweenbunkers"
+            | "enemyaccessbunkerhpthreshold"
+            | "bunkerunderhpthresholddmgmultiplier"
+    )
+}
+
 fn is_aberration(instance: &ServerInstance) -> bool {
     instance.map_code == "Aberration_WP"
 }

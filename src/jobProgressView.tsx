@@ -58,6 +58,9 @@ export function parseSteamCmdProgressLog(message: string) {
 
 export function InstanceJobProgress({ progress }: { progress?: JobProgress }) {
   if (!progress) return null
+  if (progress.phase === 'deployingApi') {
+    return <div className="instance-job-progress" role="status">{progress.message}</div>
+  }
   const totalKnown = Number.isFinite(progress.totalBytes) && (progress.totalBytes ?? 0) > 0
   const downloadedBytes = progress.downloadedBytes ?? 0
   const bytesPerSecond = progress.bytesPerSecond ?? 0
@@ -81,6 +84,7 @@ export function InstanceJobProgress({ progress }: { progress?: JobProgress }) {
 }
 
 export function mergeJobProgress(previous: JobProgress | undefined, next: JobProgress): JobProgress {
+  if (next.phase === 'deployingApi' || previous?.phase === 'deployingApi') return next
   const previousHasBytes = (previous?.downloadedBytes ?? 0) > 0 || (previous?.totalBytes ?? 0) > 0
   const nextHasBytes = (next.downloadedBytes ?? 0) > 0 || (next.totalBytes ?? 0) > 0
 

@@ -42,6 +42,9 @@ pub(crate) fn emit_status(
         .map_err(|error| format!("发送实例状态事件失败：{error}"))
 }
 
+pub(crate) type InstanceLogEmitter =
+    fn(&AppHandle, &AppRuntime, &str, &str, &str) -> Result<(), String>;
+
 pub(crate) fn emit_instance_log(
     app: &AppHandle,
     runtime: &AppRuntime,
@@ -65,7 +68,7 @@ pub(crate) fn emit_progress(
 ) -> Result<(), String> {
     emit_progress_with_transfer(
         app,
-        channel,
+        Some(channel),
         instance_id,
         phase,
         percent,
@@ -83,7 +86,7 @@ pub(crate) fn emit_progress(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_progress_with_transfer(
     app: &AppHandle,
-    channel: &Channel<JobProgress>,
+    channel: Option<&Channel<JobProgress>>,
     instance_id: &str,
     phase: &str,
     percent: Option<f64>,
@@ -102,10 +105,11 @@ pub(crate) fn emit_progress_with_transfer(
         total_bytes: transfer.total_bytes,
         bytes_per_second: transfer.bytes_per_second,
     };
-    channel
-        .send(payload.clone())
-        .map_err(|error| format!("发送任务进度失败：{error}"))
-        .map(|_| {
-            publish_sync_event_best_effort(app, JOB_PROGRESS_EVENT, payload);
-        })
+    if let Some(channel) = channel {
+        channel
+            .send(payload.clone())
+            .map_err(|error| format!("发送任务进度失败：{error}"))?;
+    }
+    publish_sync_event_best_effort(app, JOB_PROGRESS_EVENT, payload);
+    Ok(())
 }

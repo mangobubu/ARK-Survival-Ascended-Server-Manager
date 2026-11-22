@@ -1,6 +1,6 @@
 use crate::{
     app_state::AppRuntime,
-    command_events::publish_sync_event,
+    command_events::{publish_sync_event, publish_sync_event_best_effort},
     models::{LogSource, ServerLogKind},
     sync_events::{LOG_LINE_EVENT, LOGS_CLEARED_EVENT},
 };
@@ -26,6 +26,38 @@ pub(crate) fn emit_server_log(
     let line = runtime.add_server_log_with_kind(instance_name, level, message, server_log_kind)?;
     publish_sync_event(app, LOG_LINE_EVENT, line)
         .map_err(|error| format!("发送日志事件失败：{error}"))
+}
+
+pub(crate) fn emit_server_console_log(
+    app: &AppHandle,
+    runtime: &AppRuntime,
+    instance_name: &str,
+    level: &str,
+    message: &str,
+) -> Result<(), String> {
+    emit_server_log(
+        app,
+        runtime,
+        instance_name,
+        level,
+        message,
+        ServerLogKind::Console,
+    )
+}
+
+pub(crate) fn emit_update_status_logs(
+    app: &AppHandle,
+    runtime: &AppRuntime,
+    instance_name: &str,
+    level: &str,
+    summary: &str,
+    detail: Option<&str>,
+) -> Result<(), String> {
+    let lines = runtime.add_update_status_logs(instance_name, level, summary, detail)?;
+    for line in lines {
+        publish_sync_event_best_effort(app, LOG_LINE_EVENT, line);
+    }
+    Ok(())
 }
 
 pub(crate) fn emit_logs_cleared(

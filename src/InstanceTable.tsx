@@ -1,5 +1,6 @@
 import { type Key, useMemo } from 'react'
 import {
+  ApiOutlined,
   AppstoreAddOutlined,
   CloudDownloadOutlined,
   CodeOutlined,
@@ -19,14 +20,15 @@ import type { ColumnsType } from 'antd/es/table'
 import {
   canDeleteInstance,
   formatServerVersion,
-  mapGlyphs,
   statusMeta,
 } from './appShell'
+import { getInstanceMapDisplay } from './data'
 import { InstanceJobProgress, isActiveJobProgress } from './jobProgressView'
-import type { JobProgress, ServerInstance, ServerStatus } from './types'
+import type { GlobalSettings, JobProgress, ServerInstance, ServerStatus } from './types'
 
 interface InstanceTableProps {
   instances: ServerInstance[]
+  language: GlobalSettings['language']
   selectedId: string
   selectedRows: Key[]
   jobProgress: Record<string, JobProgress>
@@ -38,6 +40,7 @@ interface InstanceTableProps {
   onStartInstance: (item: ServerInstance) => void
   onStopInstance: (item: ServerInstance) => void
   onInstallInstance: (item: ServerInstance) => void
+  onDeployApi: (item: ServerInstance) => void
   onCreateBackup: (item: ServerInstance) => void
   onOpenDirectory: (item: ServerInstance) => void
   onOpenRcon: (item: ServerInstance) => void
@@ -46,6 +49,7 @@ interface InstanceTableProps {
 
 export default function InstanceTable({
   instances,
+  language,
   selectedId,
   selectedRows,
   jobProgress,
@@ -57,6 +61,7 @@ export default function InstanceTable({
   onStartInstance,
   onStopInstance,
   onInstallInstance,
+  onDeployApi,
   onCreateBackup,
   onOpenDirectory,
   onOpenRcon,
@@ -69,7 +74,13 @@ export default function InstanceTable({
       width: 112,
       render: (name: string, item) => <div className="instance-name"><span className="instance-node"><span /><span /><span /></span><strong>{name}</strong>{item.id === selectedId && <span className="selected-dot" />}</div>,
     },
-    { title: '地图', dataIndex: 'map', width: 118, render: (map: string) => <span className="map-name"><b>{mapGlyphs[map] ?? '◆'}</b>{map}</span> },
+    {
+      title: '地图', dataIndex: 'map', width: 118,
+      render: (_, instance) => {
+        const { name, glyph } = getInstanceMapDisplay(instance, language)
+        return <span className="map-name"><b>{glyph}</b>{name}</span>
+      },
+    },
     { title: '模式', dataIndex: 'mode', width: 48 },
     {
       title: '状态',
@@ -86,7 +97,7 @@ export default function InstanceTable({
       width: 112,
       render: (_, item) => <span className="mono-text">{formatServerVersion(item.serverVersion, item.versionState)}</span>,
     },
-    { title: '端口 / 查询', width: 96, render: (_, item) => <span className="mono-text">{item.gamePort} / {item.queryPort}</span> },
+    { title: '游戏端口', width: 96, render: (_, item) => <span className="mono-text">{item.gamePort}</span> },
     {
       title: '玩家数 / 上限',
       width: 108,
@@ -103,6 +114,7 @@ export default function InstanceTable({
             menu={{
               items: [
                 { key: 'install', label: '安装/更新', icon: <CloudDownloadOutlined /> },
+                { key: 'deploy-api', label: '部署 ASA Server API', icon: <ApiOutlined />, disabled: item.status !== 'stopped', title: item.status !== 'stopped' ? '请先停止实例再部署' : undefined },
                 { key: 'backup', label: '创建备份', icon: <DatabaseOutlined /> },
                 { key: 'folder', label: '打开目录', icon: <FolderOpenOutlined /> },
                 { key: 'rcon', label: 'RCON管理', icon: <CodeOutlined /> },
@@ -111,6 +123,7 @@ export default function InstanceTable({
               ],
               onClick: ({ key }) => {
                 if (key === 'install') onInstallInstance(item)
+                if (key === 'deploy-api') onDeployApi(item)
                 if (key === 'backup') onCreateBackup(item)
                 if (key === 'folder') onOpenDirectory(item)
                 if (key === 'rcon') onOpenRcon(item)
@@ -120,14 +133,16 @@ export default function InstanceTable({
             }}
             trigger={['click']}
           >
-            <Button size="small" type="text" icon={<EllipsisOutlined />} onClick={(event) => event.stopPropagation()} />
+            <Button size="small" type="text" aria-label={`${item.name} 更多操作`} icon={<EllipsisOutlined />} onClick={(event) => event.stopPropagation()} />
           </Dropdown>
         </Space.Compact>
       ),
     },
   ], [
+    language,
     onCreateBackup,
     onDeleteInstance,
+    onDeployApi,
     onInstallInstance,
     onOpenDirectory,
     onOpenRcon,
@@ -164,7 +179,7 @@ export default function InstanceTable({
         pagination={false}
         size="small"
         tableLayout="fixed"
-        scroll={{ y: 360 }}
+        sticky
         expandable={{
           expandedRowKeys: activeProgressIds,
           expandedRowRender: (item) => <InstanceJobProgress progress={jobProgress[item.id]} />,

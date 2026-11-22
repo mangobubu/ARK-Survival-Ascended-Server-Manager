@@ -1,10 +1,24 @@
 use super::AppRuntime;
 use crate::{
-    app_logs::{MAX_LOG_LINES, push_log_line},
+    app_logs::{MAX_LOG_LINES, push_log_line, push_update_status_logs},
     models::{LogLine, LogSource, ServerLogKind},
 };
 
 impl AppRuntime {
+    pub(crate) fn add_update_status_logs(
+        &self,
+        instance: &str,
+        level: &str,
+        summary: &str,
+        detail: Option<&str>,
+    ) -> Result<[LogLine; 2], String> {
+        self.persist_change(|data| {
+            Ok(push_update_status_logs(
+                data, instance, level, summary, detail,
+            ))
+        })
+    }
+
     pub fn add_log(&self, instance: &str, level: &str, message: &str) -> Result<LogLine, String> {
         self.add_log_with_source(LogSource::Application, None, instance, level, message)
     }

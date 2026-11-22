@@ -1,4 +1,4 @@
-use crate::{ark_config, models::AddInstancePayload};
+use crate::{ark_config_values::discard_legacy_config_fields, models::AddInstancePayload};
 use serde_json::{Value, json};
 
 pub(crate) fn validate_instance_payload(payload: &AddInstancePayload) -> Result<(), String> {
@@ -14,36 +14,42 @@ pub(crate) fn validate_instance_payload(payload: &AddInstancePayload) -> Result<
     if payload.admin_password.trim().is_empty() {
         return Err("管理员密码不能为空".to_string());
     }
-    if [payload.game_port, payload.query_port, payload.rcon_port]
-        .iter()
-        .any(|port| *port < 1024)
-    {
+    validate_cluster_directory(&payload.cluster_id, payload.cluster_dir_override.as_deref())?;
+    validate_instance_ports(payload.game_port, payload.rcon_port)
+}
+
+pub(super) fn validate_cluster_directory(
+    cluster_id: &str,
+    directory: Option<&str>,
+) -> Result<(), String> {
+    if !cluster_id.trim().is_empty() && directory.is_some_and(|path| path.trim().is_empty()) {
+        return Err("请为集群指定共享目录".to_string());
+    }
+    Ok(())
+}
+
+pub(super) fn validate_instance_ports(game_port: u16, rcon_port: u16) -> Result<(), String> {
+    if game_port < 1024 || rcon_port < 1024 {
         return Err("端口必须在 1024-65535 范围内".to_string());
     }
-    if payload.game_port == payload.query_port
-        || payload.game_port == payload.rcon_port
-        || payload.query_port == payload.rcon_port
-    {
-        return Err("游戏端口、查询端口和 RCON 端口不能重复".to_string());
+    if game_port == rcon_port {
+        return Err("游戏端口和 RCON 端口不能重复".to_string());
     }
     Ok(())
 }
 
 pub(crate) fn normalize_required_rcon_config(mut config: Value) -> Result<Value, String> {
-    {
-        let Some(config_map) = config.as_object_mut() else {
-            return Err("实例配置格式无效".to_string());
-        };
-        let admin_password = config_map
-            .get("adminPassword")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if admin_password.trim().is_empty() {
-            return Err("管理员密码不能为空，RCON 必须启用并设置密码".to_string());
-        }
-        config_map.insert("rconEnabled".to_string(), json!(true));
+    discard_legacy_config_fields(&mut config);
+    let Some(config_map) = config.as_object_mut() else {
+        return Err("实例配置格式无效".to_string());
+    };
+    let admin_password = config_map
+        .get("adminPassword")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if admin_password.trim().is_empty() {
+        return Err("管理员密码不能为空，RCON 必须启用并设置密码".to_string());
     }
-
-    ark_config::validate_visibility_access(&config)?;
+    config_map.insert("rconEnabled".to_string(), json!(true));
     Ok(config)
 }

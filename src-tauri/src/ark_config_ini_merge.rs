@@ -1,7 +1,7 @@
 use crate::ark_config_values::{
     CUSTOM_INI_BEGIN_SUFFIX, CUSTOM_INI_END_SUFFIX, CUSTOM_INI_MARKER_PREFIX,
 };
-use std::{collections::HashMap, fs, path::Path};
+use std::collections::HashMap;
 
 #[derive(Debug)]
 struct GeneratedSection {
@@ -19,12 +19,22 @@ struct CustomIniBlock {
 ///
 /// section 与 key 按 INI 的常见行为进行大小写不敏感匹配。已有文件中的未知行会原样
 /// 保留，而托管 key 的所有旧实例会被当前渲染结果整体替换。
+#[cfg(test)]
 pub(crate) fn merge_ini(
     existing: &str,
     generated: &str,
     additional_managed_keys: &[(&str, &str)],
 ) -> String {
-    let generated_sections = parse_generated_sections(generated);
+    merge_with_custom(existing, generated, additional_managed_keys, false)
+}
+
+pub(crate) fn merge_with_custom(
+    existing: &str,
+    generated: &str,
+    additional_managed_keys: &[(&str, &str)],
+    retain_disk_custom: bool,
+) -> String {
+    let generated_sections = parse_generated_sections(generated, retain_disk_custom);
     let mut managed_keys: HashMap<String, Vec<String>> = HashMap::new();
 
     for section in &generated_sections {
@@ -123,25 +133,10 @@ pub(crate) fn merge_ini(
     output.join("\r\n")
 }
 
-pub(crate) fn merge_ini_file(
-    path: &Path,
-    generated: &str,
-    additional_managed_keys: &[(&str, &str)],
-) -> Result<(), String> {
-    let existing = if path.is_file() {
-        let bytes = fs::read(path)
-            .map_err(|error| format!("无法读取配置文件 {}：{error}", path.display()))?;
-        decode_config_bytes(&bytes)
-    } else {
-        String::new()
-    };
-    let merged = merge_ini(&existing, generated, additional_managed_keys);
-    fs::write(path, merged).map_err(|error| format!("无法写入配置文件 {}：{error}", path.display()))
-}
-
-fn parse_generated_sections(content: &str) -> Vec<GeneratedSection> {
+fn parse_generated_sections(content: &str, omit_custom: bool) -> Vec<GeneratedSection> {
     let mut sections: Vec<GeneratedSection> = Vec::new();
     let mut current_index = None;
+    let mut in_custom = false;
 
     for raw_line in content.lines() {
         let line = raw_line
@@ -160,6 +155,15 @@ fn parse_generated_sections(content: &str) -> Vec<GeneratedSection> {
                 current_index = Some(sections.len() - 1);
             }
             continue;
+        }
+        if omit_custom {
+            if let Some((_, begin)) = custom_ini_marker(line) {
+                in_custom = begin;
+                continue;
+            }
+            if in_custom {
+                continue;
+            }
         }
         if (assignment_key(line).is_some() || custom_ini_marker(line).is_some())
             && let Some(index) = current_index
@@ -231,30 +235,9 @@ fn normalize_name(value: &str) -> String {
 fn normalize_key(value: &str) -> String {
     value
         .trim()
-        .trim_start_matches(['+', '-'])
+        .trim_start_matches(['+', '-', '.', '!'])
         .trim()
         .to_ascii_lowercase()
-}
-
-fn decode_config_bytes(bytes: &[u8]) -> String {
-    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        return String::from_utf8_lossy(&bytes[3..]).into_owned();
-    }
-    if bytes.starts_with(&[0xFF, 0xFE]) {
-        let values = bytes[2..]
-            .chunks_exact(2)
-            .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
-            .collect::<Vec<_>>();
-        return String::from_utf16_lossy(&values);
-    }
-    if bytes.starts_with(&[0xFE, 0xFF]) {
-        let values = bytes[2..]
-            .chunks_exact(2)
-            .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
-            .collect::<Vec<_>>();
-        return String::from_utf16_lossy(&values);
-    }
-    String::from_utf8_lossy(bytes).into_owned()
 }
 
 #[cfg(test)]

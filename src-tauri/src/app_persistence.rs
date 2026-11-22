@@ -12,7 +12,10 @@ pub(crate) const STATE_FILE_NAME: &str = "manager-state.json";
 pub(crate) const SETTINGS_FILE_NAME: &str = "config.toml";
 
 pub(crate) fn read_data(data_dir: &Path) -> Result<ManagerData, String> {
-    let state = state_file::read_state_file(data_dir)?;
+    let mut state = state_file::read_state_file(data_dir)?;
+    for config in state.configs.values_mut() {
+        crate::ark_config_values::discard_legacy_config_fields(config);
+    }
     let settings = if settings_config::settings_config_path(data_dir).exists() {
         settings_config::read_settings_config(data_dir)?
     } else {

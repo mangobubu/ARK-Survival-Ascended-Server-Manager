@@ -57,7 +57,6 @@ pub struct ImportedServerConfigPreview {
     pub map_code: Option<String>,
     pub mode: Option<String>,
     pub game_port: Option<u16>,
-    pub query_port: Option<u16>,
     pub rcon_port: Option<u16>,
     pub max_players: Option<u32>,
     pub cluster_id: Option<String>,
@@ -65,6 +64,8 @@ pub struct ImportedServerConfigPreview {
     pub admin_password: Option<String>,
     pub config: Value,
     pub mods: Vec<ModItem>,
+    #[serde(default)]
+    pub managed_fields: Vec<String>,
     pub found_files: Vec<String>,
     pub warnings: Vec<String>,
 }

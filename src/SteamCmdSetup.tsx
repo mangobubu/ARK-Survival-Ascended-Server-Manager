@@ -25,6 +25,8 @@ interface SteamCmdSetupProps {
 
 type Availability = 'checking' | 'ready' | 'missing'
 
+const MAX_LOG_LINES = 500
+
 const emptyProgress: SteamCmdProgress = {
   phase: 'downloading',
   downloadedBytes: 0,
@@ -60,11 +62,19 @@ export default function SteamCmdSetup({ settings, onSettingsChange, settingsRead
   const [checkingDirectory, setCheckingDirectory] = useState(false)
   const [installing, setInstalling] = useState(false)
   const [progress, setProgress] = useState<SteamCmdProgress>(emptyProgress)
+  const [logLines, setLogLines] = useState<string[]>([])
+  const logRef = useRef<HTMLPreElement>(null)
+  const followLog = useRef(true)
   const [installError, setInstallError] = useState<string | null>(null)
   const [lastParentPath, setLastParentPath] = useState<string | null>(null)
   const lastCheckedPath = useRef<string | null>(null)
   const initialCheckCompleted = useRef(false)
   const checkRequestId = useRef(0)
+
+  useEffect(() => {
+    const log = logRef.current
+    if (log && followLog.current) log.scrollTop = log.scrollHeight
+  }, [logLines])
 
   const applySteamCmdPath = useCallback((path: string) => {
     const next = { ...settings, steamCmdPath: path }
@@ -145,9 +155,17 @@ export default function SteamCmdSetup({ settings, onSettingsChange, settingsRead
     setInstalling(true)
     setInstallError(null)
     setProgress(emptyProgress)
+    setLogLines([])
+    followLog.current = true
 
     try {
-      const result = await installSteamCmd(parentPath, setProgress)
+      const result = await installSteamCmd(parentPath, (event) => {
+        if (event.kind === 'log') {
+          setLogLines((lines) => [...lines.slice(1 - MAX_LOG_LINES), event.line])
+        } else {
+          setProgress(event)
+        }
+      })
       applySteamCmdPath(result.path)
       messageApi.success('SteamCMD 已静默安装并完成初始化，服务器与备份目录已准备就绪')
     } catch (error) {
@@ -230,18 +248,17 @@ export default function SteamCmdSetup({ settings, onSettingsChange, settingsRead
               </div>
               {progress.phase !== 'downloading' && progress.phase !== 'completed' && <Spin size="small" />}
             </div>
-            <Progress
-              percent={percent ?? (progress.phase === 'downloading' ? 0 : 100)}
-              showInfo={percent !== null}
-              status={progress.phase === 'completed' ? 'success' : 'active'}
-              strokeColor="#13b8ff"
-            />
-            <div className="steamcmd-progress-stats">
-              <div><span>下载速度</span><strong>{progress.bytesPerSecond > 0 ? `${formatBytes(progress.bytesPerSecond)}/s` : '—'}</strong></div>
-              <div><span>已下载</span><strong>{formatBytes(progress.downloadedBytes)}</strong></div>
-              <div><span>总大小</span><strong>{formatBytes(progress.totalBytes)}</strong></div>
-            </div>
-            <Text className="steamcmd-progress-note" type="secondary">安装期间不会显示 SteamCMD 控制台窗口，请勿关闭应用。</Text>
+            {progress.phase === 'downloading' && (
+              <>
+                <Progress percent={percent ?? 0} showInfo={percent !== null} status="active" strokeColor="#13b8ff" />
+                <div className="steamcmd-progress-stats">
+                  <div><span>下载速度</span><strong>{progress.bytesPerSecond > 0 ? `${formatBytes(progress.bytesPerSecond)}/s` : '—'}</strong></div>
+                  <div><span>已下载</span><strong>{formatBytes(progress.downloadedBytes)}</strong></div>
+                  <div><span>总大小</span><strong>{formatBytes(progress.totalBytes)}</strong></div>
+                </div>
+              </>
+            )}
+            <Text className="steamcmd-progress-note" type="secondary">安装期间请保持管理器打开。</Text>
           </div>
         ) : (
           <div className="steamcmd-guide-content">
@@ -253,6 +270,21 @@ export default function SteamCmdSetup({ settings, onSettingsChange, settingsRead
               <Alert type="info" showIcon title="请选择已有 SteamCMD 目录，或选择一个上级目录，由管理器自动创建 SteamCMD 子目录，并在安装时准备服务器与备份目录。" />
             )}
           </div>
+        )}
+        {((installing && progress.phase === 'initializing') || ((installing || installError) && logLines.length > 0)) && (
+          <section className="steamcmd-install-log">
+            <Text strong>SteamCMD 实时日志</Text>
+            <pre
+              ref={logRef}
+              className="steamcmd-log-output"
+              role="log"
+              aria-label="SteamCMD 实时日志"
+              tabIndex={0}
+              onScroll={({ currentTarget: log }) => {
+                followLog.current = log.scrollHeight - log.scrollTop - log.clientHeight < 8
+              }}
+            >{logLines.length ? logLines.join('\n') : '等待 SteamCMD 输出…'}</pre>
+          </section>
         )}
       </Modal>
     </>

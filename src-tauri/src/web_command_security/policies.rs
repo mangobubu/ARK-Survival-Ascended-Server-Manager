@@ -118,6 +118,7 @@ const WEB_COMMAND_POLICIES: &[WebCommandPolicy] = &[
         WebCommandRisk::High,
     ),
     policy("start_instance", "启动实例", WebCommandRisk::High),
+    policy("deploy_server_api", "部署 ASA Server API", WebCommandRisk::High),
     policy("stop_instance", "停止实例", WebCommandRisk::High),
     policy("restart_instance", "重启实例", WebCommandRisk::High),
     policy("clear_logs", "清空全部管理器日志", WebCommandRisk::High),

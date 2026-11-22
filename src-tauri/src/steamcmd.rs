@@ -14,13 +14,22 @@ pub struct SteamCmdCheck {
 }
 
 #[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SteamCmdProgress {
-    pub phase: String,
-    pub downloaded_bytes: u64,
-    pub total_bytes: Option<u64>,
-    pub bytes_per_second: u64,
-    pub message: String,
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SteamCmdInstallEvent {
+    Progress {
+        phase: String,
+        downloaded_bytes: u64,
+        total_bytes: Option<u64>,
+        bytes_per_second: u64,
+        message: String,
+    },
+    Log {
+        line: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -71,7 +80,7 @@ pub fn check_steamcmd(path: String) -> Result<SteamCmdCheck, String> {
 #[tauri::command]
 pub async fn install_steamcmd(
     parent_path: String,
-    progress: Channel<SteamCmdProgress>,
+    progress: Channel<SteamCmdInstallEvent>,
 ) -> Result<SteamCmdInstallResult, String> {
     #[cfg(not(windows))]
     {

@@ -1,7 +1,7 @@
 use crate::{
     app_state::{AppRuntime, normalize_required_rcon_config},
     ark_config,
-    command_events::emit_instance_log,
+    command_events::{InstanceLogEmitter, emit_instance_log},
     models::{ModItem, ServerInstance},
     server_version::with_current_server_version,
     sync_events::{INSTANCE_CONFIG_CHANGED_EVENT, INSTANCES_CHANGED_EVENT},
@@ -15,7 +15,11 @@ pub(crate) fn get_instance_config_for_runtime(
     runtime: &AppRuntime,
     instance_id: &str,
 ) -> Result<Value, String> {
-    runtime.get_config(instance_id)
+    let instance = runtime.get_instance(instance_id)?;
+    crate::ark_config_ini::overrides::editable_config(
+        &ark_config::config_dir(&instance),
+        runtime.get_config(instance_id)?,
+    )
 }
 
 pub(crate) fn get_instance_mods_for_runtime(
@@ -25,19 +29,35 @@ pub(crate) fn get_instance_mods_for_runtime(
     runtime.get_mods(instance_id)
 }
 
+pub(crate) fn write_instance_config(
+    runtime: &AppRuntime,
+    instance_id: &str,
+    config: Value,
+    mods: Vec<ModItem>,
+) -> Result<(ServerInstance, ark_config::AppliedConfig), String> {
+    validate_mods(&mods)?;
+    let config = normalize_required_rcon_config(config)?;
+    let instance = runtime.validate_config_metadata(instance_id, &config)?;
+    let previous = runtime.get_config(instance_id)?;
+    let applied = ark_config::apply_with_previous(&instance, &config, &mods, Some(&previous))?;
+    let instance = match runtime.save_config_and_mods(instance_id, applied.config.clone(), mods) {
+        Ok(instance) => instance,
+        Err(error) => return Err(applied.backups.restore(error)),
+    };
+    Ok((instance, applied))
+}
+
 pub(crate) fn save_config_for_runtime(
     app: &AppHandle,
     runtime: &AppRuntime,
     instance_id: &str,
     config: Value,
     mods: Vec<ModItem>,
+    emit_log: InstanceLogEmitter,
 ) -> Result<ServerInstance, String> {
-    validate_mods(&mods)?;
-    let config = normalize_required_rcon_config(config)?;
-    let instance = runtime.save_config_and_mods(instance_id, config.clone(), mods.clone())?;
-    let applied = ark_config::apply_instance_config(&instance, &config, &mods)?;
+    let (instance, applied) = write_instance_config(runtime, instance_id, config, mods)?;
     let firewall_rules = windows_firewall::ensure_instance_firewall_rules(&instance)?;
-    emit_instance_log(
+    emit_log(
         app,
         runtime,
         &instance.name,
@@ -52,7 +72,7 @@ pub(crate) fn save_config_for_runtime(
         ),
     )?;
     if !firewall_rules.is_empty() {
-        let _ = emit_instance_log(
+        let _ = emit_log(
             app,
             runtime,
             &instance.name,
@@ -77,7 +97,7 @@ pub(crate) fn save_config_with_operation_for_runtime(
 ) -> Result<ServerInstance, String> {
     let _configuration_operation = runtime.begin_configuration_operation()?;
     let _operation = runtime.begin_lifecycle_operation(instance_id)?;
-    save_config_for_runtime(app, runtime, instance_id, config, mods)
+    save_config_for_runtime(app, runtime, instance_id, config, mods, emit_instance_log)
 }
 
 pub(crate) fn update_instance_mods_for_runtime(

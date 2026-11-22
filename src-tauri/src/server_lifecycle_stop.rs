@@ -1,12 +1,13 @@
 use crate::{
     app_state::{AppRuntime, normalize_required_rcon_config},
     ark_config,
-    command_events::{emit_instance_log, emit_status},
+    command_events::{InstanceLogEmitter, emit_instance_log, emit_status},
     instance_config_commands,
     models::{ModItem, ServerInstance, ServerStatus},
     rcon,
     server_lifecycle::{start_instance_after_config_saved, start_instance_task},
     server_lifecycle_monitor::bool_from_config,
+    server_log_events::emit_server_console_log,
     server_version::with_current_server_version,
     steamcmd_process::{kill_process_tree, process_is_running, process_matches_executable},
 };
@@ -24,6 +25,13 @@ enum StopPreparation {
         previous_status: ServerStatus,
         updated: ServerInstance,
     },
+}
+
+fn stop_log_emitter(previous_status: &ServerStatus) -> InstanceLogEmitter {
+    match previous_status {
+        ServerStatus::Updating => emit_server_console_log,
+        _ => emit_instance_log,
+    }
 }
 
 pub(crate) fn stop_instance_for_runtime(
@@ -56,7 +64,7 @@ pub(crate) fn stop_instance_for_runtime(
             task_app.clone(),
             task_runtime.clone(),
             task_instance_id.clone(),
-            stop_from_status,
+            &stop_from_status,
         )
         .await
         {
@@ -64,6 +72,7 @@ pub(crate) fn stop_instance_for_runtime(
                 &task_app,
                 &task_runtime,
                 &task_instance_id,
+                &stop_from_status,
                 &error,
                 "后台停止实例失败",
             );
@@ -104,7 +113,8 @@ fn prepare_instance_stop(
         instance.status.clone()
     };
     let updated = runtime.update_instance_status(instance_id, ServerStatus::Stopping, None)?;
-    let _ = emit_instance_log(app, runtime, &instance.name, "warn", message);
+    let emit_log = stop_log_emitter(&previous_status);
+    let _ = emit_log(app, runtime, &instance.name, "warn", message);
     let _ = emit_status(app, runtime, instance_id);
     Ok(StopPreparation::Pending {
         previous_status,
@@ -116,6 +126,7 @@ fn record_stop_failure(
     app: &AppHandle,
     runtime: &AppRuntime,
     instance_id: &str,
+    previous_status: &ServerStatus,
     error: &str,
     prefix: &str,
 ) {
@@ -125,7 +136,8 @@ fn record_stop_failure(
         .unwrap_or_else(|_| instance_id.to_string());
     let _ =
         runtime.update_instance_status(instance_id, ServerStatus::Error, Some(error.to_string()));
-    let _ = emit_instance_log(
+    let emit_log = stop_log_emitter(previous_status);
+    let _ = emit_log(
         app,
         runtime,
         &instance_name,
@@ -139,12 +151,12 @@ async fn stop_instance_task(
     app: AppHandle,
     runtime: AppRuntime,
     instance_id: String,
-    stop_from_status: ServerStatus,
+    stop_from_status: &ServerStatus,
 ) -> Result<ServerInstance, String> {
     let instance = runtime.get_instance(&instance_id)?;
-    if stop_from_status == ServerStatus::Updating {
+    if stop_from_status == &ServerStatus::Updating {
         if runtime.cancel_update(&instance_id)? {
-            emit_instance_log(
+            emit_server_console_log(
                 &app,
                 &runtime,
                 &instance.name,
@@ -210,8 +222,8 @@ async fn stop_instance_task(
         let mut processes = runtime.lock_processes()?;
         processes.remove(&instance_id)
     };
-    if let Some(child) = child.as_mut() {
-        stop_tracked_process(child).await?;
+    if let Some(process) = child.as_mut() {
+        stop_tracked_process(&mut process.child).await?;
     } else {
         stop_recovered_process(&app, &runtime, &instance).await?;
     }
@@ -270,7 +282,17 @@ async fn stop_recovered_process(
     let executable = ark_config::server_executable(instance).ok_or_else(|| {
         format!("实例记录的 PID {pid} 仍在运行，但无法找到 ASA 服务端可执行文件以核验进程身份")
     })?;
-    let process_matches = match process_matches_executable(pid, &executable) {
+    let launcher = crate::asa_server_api::launch_executable(&executable);
+    let matches_server = || {
+        if process_matches_executable(pid, &executable)? {
+            return Ok(true);
+        }
+        if launcher != executable {
+            return process_matches_executable(pid, &launcher);
+        }
+        Ok(false)
+    };
+    let process_matches = match matches_server() {
         Ok(process_matches) => process_matches,
         Err(_) if !process_is_running(pid)? => return Ok(()),
         Err(error) => return Err(error),
@@ -312,7 +334,7 @@ async fn stop_instance_before_restart(
         app.clone(),
         runtime.clone(),
         instance_id.to_string(),
-        previous_status,
+        &previous_status,
     )
     .await
     {
@@ -320,6 +342,7 @@ async fn stop_instance_before_restart(
             app,
             runtime,
             instance_id,
+            &previous_status,
             &error,
             "停止实例失败，已取消重新启动",
         );
@@ -358,6 +381,13 @@ pub(crate) async fn apply_instance_config_and_restart_for_runtime(
     })?;
 
     stop_instance_before_restart(&app, &runtime, &instance_id).await?;
-    instance_config_commands::save_config_for_runtime(&app, &runtime, &instance_id, config, mods)?;
+    instance_config_commands::save_config_for_runtime(
+        &app,
+        &runtime,
+        &instance_id,
+        config,
+        mods,
+        emit_instance_log,
+    )?;
     start_instance_after_config_saved(app, runtime, instance_id).await
 }

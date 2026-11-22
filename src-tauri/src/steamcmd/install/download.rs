@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::steamcmd::SteamCmdProgress;
+use crate::steamcmd::SteamCmdInstallEvent;
 use futures_util::StreamExt;
 use tauri::ipc::Channel;
 use tokio::io::AsyncWriteExt;
@@ -14,7 +14,7 @@ const STEAMCMD_DOWNLOAD_URL: &str = "https://steamcdn-a.akamaihd.net/client/inst
 
 pub(super) async fn download_archive(
     archive_path: &Path,
-    progress: &Channel<SteamCmdProgress>,
+    progress: &Channel<SteamCmdInstallEvent>,
 ) -> Result<(u64, Option<u64>), String> {
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(30))

@@ -9,8 +9,9 @@ use std::{
 
 use crate::{
     app_state::AppRuntime,
-    command_events::{emit_instance_log, emit_progress},
+    command_events::emit_progress,
     models::{JobProgress, ServerInstance},
+    server_log_events::emit_server_console_log,
     steamcmd_progress::is_retryable_steamcmd_configuration_error,
 };
 use tauri::{AppHandle, ipc::Channel};
@@ -44,7 +45,7 @@ pub(crate) async fn run_steamcmd_update_with_retry(
         match result {
             Err(error) if !attempted_retry && is_retryable_steamcmd_configuration_error(&error) => {
                 attempted_retry = true;
-                emit_instance_log(
+                emit_server_console_log(
                     app,
                     runtime,
                     &instance.name,

@@ -49,6 +49,14 @@ pub(crate) async fn handle_web_invoke(
         "install_or_update_instance" => {
             instances::install_or_update_instance(app, runtime, &args).await
         }
+        "deploy_server_api" => support::to_json(
+            crate::asa_server_api::deploy_for_runtime(
+                &app,
+                &runtime,
+                &support::required_arg::<String>(&args, "instanceId")?,
+            )
+            .await?,
+        ),
         "start_instance" => instances::start_instance(app, runtime, &args).await,
         "stop_instance" => instances::stop_instance(app, runtime, &args),
         "restart_instance" => instances::restart_instance(app, runtime, &args).await,
