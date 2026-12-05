@@ -38,6 +38,7 @@ src-tauri/target/
 .vite/
 
 # Local tool/runtime state
+AGENTS.md
 .codex/config.toml
 .playwright-mcp/
 .tauri-web-dev.pid
