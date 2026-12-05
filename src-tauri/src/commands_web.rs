@@ -65,13 +65,27 @@ pub(crate) async fn handle_web_invoke(
         ),
         "start_instance" => instances::start_instance(app, runtime, &args).await,
         "list_api_plugin_catalog" => support::to_json(
-            crate::asa_server_api::plugins::list_api_plugin_catalog(support::required_arg(&args, "refresh")?).await?,
+            crate::asa_server_api::plugins::list_api_plugin_catalog(support::required_arg(
+                &args, "refresh",
+            )?)
+            .await?,
         ),
         "list_installed_api_plugins" => support::to_json(
-            crate::asa_server_api::plugins::inventory(&runtime, &support::required_arg::<String>(&args, "instanceId")?).await?,
+            crate::asa_server_api::plugins::inventory(
+                &runtime,
+                &support::required_arg::<String>(&args, "instanceId")?,
+            )
+            .await?,
         ),
         "manage_api_plugin" => support::to_json(
-            crate::asa_server_api::plugins::manage(&app, &runtime, &support::required_arg::<String>(&args, "instanceId")?, support::required_arg(&args, "action")?, false).await?,
+            crate::asa_server_api::plugins::manage(
+                &app,
+                &runtime,
+                &support::required_arg::<String>(&args, "instanceId")?,
+                support::required_arg(&args, "action")?,
+                false,
+            )
+            .await?,
         ),
         "stop_instance" => instances::stop_instance(app, runtime, &args),
         "restart_instance" => instances::restart_instance(app, runtime, &args).await,

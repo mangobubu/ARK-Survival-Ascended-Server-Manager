@@ -95,10 +95,11 @@ pub(super) fn verify(path: &Path, length: Option<u64>) -> Result<(), String> {
     let mut total = 0u64;
     for index in 0..zip.len() {
         let entry = zip.by_index(index).map_err(|e| e.to_string())?;
-        package_path(entry.name())?;
+        let name = entry.name().map_err(|e| e.to_string())?;
+        package_path(&name)?;
         if entry.enclosed_name().is_none()
             || entry.is_symlink()
-            || !names.insert(entry.name().trim_end_matches('/').to_ascii_lowercase())
+            || !names.insert(name.trim_end_matches('/').to_ascii_lowercase())
         {
             return Err("API 压缩包包含重复路径或不安全的目录项".into());
         }
@@ -110,7 +111,7 @@ pub(super) fn verify(path: &Path, length: Option<u64>) -> Result<(), String> {
         if entry.is_dir() {
             continue;
         }
-        if (entry.name() == CORE || entry.name() == LOADER) && size == 0 {
+        if (name == CORE || name == LOADER) && size == 0 {
             return Err("API 压缩包中的核心文件为空".into());
         }
         let written = io::copy(&mut entry.take(size + 1), &mut io::sink())
@@ -222,9 +223,10 @@ pub(super) fn install(
     };
     for index in 0..zip.len() {
         let entry = zip.by_index(index).map_err(|e| e.to_string())?;
-        if runtime_file(entry.name()) {
+        let name = entry.name().map_err(|e| e.to_string())?;
+        if runtime_file(&name) {
             receipt.files.push(RuntimeFile {
-                name: entry.name().into(),
+                name: name.into_owned(),
                 size: entry.size(),
                 crc32: entry.crc32(),
             });
@@ -240,7 +242,8 @@ pub(super) fn install(
         for index in 0..zip.len() {
             check_cancel(cancel)?;
             let mut entry = zip.by_index(index).map_err(|e| e.to_string())?;
-            let relative = package_path(entry.name())?;
+            let name = entry.name().map_err(|e| e.to_string())?;
+            let relative = package_path(&name)?;
             let target = checked_path(dir, &relative)?;
             if entry.is_dir() {
                 directories.push(relative);

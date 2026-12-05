@@ -36,7 +36,7 @@ fn entries<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<Vec<Entry>, String
     let mut entries = Vec::new();
     for index in 0..zip.len() {
         let file = zip.by_index(index).map_err(|e| e.to_string())?;
-        let name = file.name().replace('\\', "/");
+        let name = file.name().map_err(|e| e.to_string())?.replace('\\', "/");
         let directory = name.ends_with('/');
         let name = name.strip_suffix('/').unwrap_or(&name);
         let mut path = PathBuf::new();
