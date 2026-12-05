@@ -1,8 +1,21 @@
 use std::{
     collections::VecDeque,
+    io::{Read, Seek, SeekFrom},
+    path::Path,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+
+pub(crate) fn read_recent_file_text(path: &Path, max_bytes: u64) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let start = file.metadata()?.len().saturating_sub(max_bytes);
+    file.seek(SeekFrom::Start(start))?;
+    let mut buffer = Vec::new();
+    file.take(max_bytes).read_to_end(&mut buffer)?;
+    Ok(crate::instance_config_import_ini::decode_config_bytes(
+        &buffer,
+    ))
+}
 
 const SERVER_LOG_DEDUPE_WINDOW: Duration = Duration::from_millis(1_500);
 const SERVER_LOG_DEDUPE_LIMIT: usize = 256;
@@ -38,7 +51,8 @@ fn is_plain_server_log(normalized: &str) -> bool {
 }
 
 fn is_warn_server_log(normalized: &str) -> bool {
-    normalized.contains(" w ")
+    normalized.contains("[warning]")
+        || normalized.contains(" w ")
         || normalized.contains(" warn/")
         || normalized.contains(" warning")
         || normalized.contains("warning:")
@@ -49,7 +63,9 @@ fn is_warn_server_log(normalized: &str) -> bool {
 }
 
 fn is_error_server_log(normalized: &str) -> bool {
-    normalized.contains(" error/")
+    normalized.contains("[error]")
+        || normalized.contains("[critical]")
+        || normalized.contains(" error/")
         || normalized.contains(" error:")
         || normalized.contains(" error ")
         || normalized.starts_with("error")

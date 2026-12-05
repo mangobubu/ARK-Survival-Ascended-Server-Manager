@@ -1,6 +1,7 @@
 use crate::{
     app_state::{AppRuntime, normalize_required_rcon_config},
     ark_config,
+    asa_server_api::ApiInstallation,
     asa_server_process::{
         TrackedServerProcess, configure_asa_server_hidden_process,
         hide_asa_server_windows_after_spawn, spawn_asa_server,
@@ -8,16 +9,15 @@ use crate::{
     command_events::{emit_instance_log, emit_status},
     instance_config_commands,
     server_lifecycle_monitor::{
-        apply_exited_instance_status, monitor_startup_readiness, should_auto_restart_after_exit,
+        apply_exited_instance_status, monitor_starting_process, should_auto_restart_after_exit,
         take_exited_instance_process,
     },
     server_log::new_server_log_deduper,
     server_log_cleanup::clear_instance_server_logs_before_start,
-    server_log_reader::{attach_process_log_reader, attach_server_log_file_reader},
+    server_log_reader::{LogFileCursors, attach_process_log_reader, attach_server_log_file_reader},
     server_rcon,
-    server_version::with_current_server_version,
 };
-use std::{path::Path, process::Stdio, time::Instant};
+use std::{path::Path, process::Stdio, time::SystemTime};
 use tauri::AppHandle;
 use tokio::process::Command;
 
@@ -64,7 +64,7 @@ async fn start_instance_task_with_config_state(
         instance.status,
         ServerStatus::Running | ServerStatus::Starting
     ) {
-        return Ok(with_current_server_version(instance));
+        return Ok(runtime.with_instance_details(instance));
     }
     if matches!(
         instance.status,
@@ -84,6 +84,7 @@ async fn start_instance_task_with_config_state(
             &instance_id,
             config.clone(),
             mods.clone(),
+            None,
             emit_instance_log,
         )?
     } else {
@@ -95,9 +96,11 @@ async fn start_instance_task_with_config_state(
             instance.install_path
         )
     })?;
-    let executable = crate::asa_server_api::launch_executable(&server);
+    let api = ApiInstallation::detect(&server);
+    let executable = api.executable(&server);
 
     clear_instance_server_logs_before_start(&app, &runtime, &instance).await;
+    runtime.clear_online_players(&instance_id)?;
 
     runtime.update_instance_status(&instance_id, ServerStatus::Starting, None)?;
     emit_status(&app, &runtime, &instance_id)?;
@@ -118,6 +121,8 @@ async fn start_instance_task_with_config_state(
 
     configure_asa_server_hidden_process(&mut command);
 
+    let game_logs = LogFileCursors::before_game_start(&instance);
+    let started_at = SystemTime::now();
     let mut child = match spawn_asa_server(&mut command) {
         Ok(child) => child,
         Err(error) => {
@@ -136,53 +141,72 @@ async fn start_instance_task_with_config_state(
     if let Some(pid) = pid {
         hide_asa_server_windows_after_spawn(pid);
     }
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    let tracked = TrackedServerProcess::attach(
+        child,
+        (executable != server).then_some(server.as_path()),
+        started_at,
+    )
+    .await;
+    {
+        let mut processes = runtime.lock_processes()?;
+        processes.insert(instance_id.clone(), tracked);
+        runtime.set_instance_pid(&instance_id, pid, ServerStatus::Starting)?;
+    }
+
+    let api_note = match api {
+        ApiInstallation::VersionDll => "，通过 version.dll 加载 ASA Server API",
+        ApiInstallation::Incomplete => "，API 文件不完整，可在实例菜单中更新 ASA Server API",
+        _ => "",
+    };
+    let _ = emit_instance_log(
+        &app,
+        &runtime,
+        &instance.name,
+        "info",
+        &format!(
+            "实例启动命令已执行（{}{api_note}），PID：{}",
+            executable.file_name().unwrap_or_default().to_string_lossy(),
+            pid.unwrap_or_default()
+        ),
+    );
+    let _ = emit_status(&app, &runtime, &instance_id);
     let server_log_deduper = new_server_log_deduper();
     attach_process_log_reader(
         &app,
         &runtime,
         &instance,
-        child.stdout.take(),
+        stdout,
         "info",
         server_log_deduper.clone(),
+        started_at,
     );
     attach_process_log_reader(
         &app,
         &runtime,
         &instance,
-        child.stderr.take(),
+        stderr,
         "error",
         server_log_deduper.clone(),
+        started_at,
     );
-
-    let tracked =
-        TrackedServerProcess::attach(child, (executable != server).then_some(server.as_path()))
-            .await;
-    {
-        let mut processes = runtime.lock_processes()?;
-        processes.insert(instance_id.clone(), tracked);
-    }
-    attach_server_log_file_reader(&app, &runtime, &instance, server_log_deduper);
-
-    emit_instance_log(
+    attach_server_log_file_reader(
         &app,
         &runtime,
-        &instance.name,
-        "success",
-        &format!(
-            "实例启动命令已执行（{}），PID：{}",
-            executable.file_name().unwrap_or_default().to_string_lossy(),
-            pid.unwrap_or_default()
-        ),
-    )?;
-    let updated = runtime.set_instance_pid(&instance_id, pid, ServerStatus::Starting)?;
-    emit_status(&app, &runtime, &instance_id)?;
-    tokio::spawn(monitor_startup_readiness(
+        &instance,
+        server_log_deduper,
+        started_at,
+        game_logs,
+    );
+    tokio::spawn(monitor_starting_process(
         app.clone(),
         runtime.clone(),
         instance_id.clone(),
-        Instant::now(),
+        started_at,
     ));
-    Ok(with_current_server_version(updated))
+    Ok(runtime.with_instance_details(runtime.get_instance(&instance_id)?))
 }
 
 pub(crate) async fn refresh_status_for_runtime(
@@ -190,9 +214,12 @@ pub(crate) async fn refresh_status_for_runtime(
     runtime: &AppRuntime,
     instance_id: &str,
 ) -> Result<ServerInstance, String> {
-    if let Some(exit_status) = take_exited_instance_process(runtime, instance_id)? {
+    if let Some((exit_status, started_at)) =
+        take_exited_instance_process(runtime, instance_id, None)?
+    {
         let should_restart = should_auto_restart_after_exit(runtime, instance_id, &exit_status);
-        let updated = apply_exited_instance_status(app, runtime, instance_id, exit_status)?;
+        let updated =
+            apply_exited_instance_status(app, runtime, instance_id, exit_status, started_at)?;
         if should_restart {
             emit_instance_log(
                 app,
@@ -213,5 +240,5 @@ pub(crate) async fn refresh_status_for_runtime(
     let instance = runtime.get_instance(instance_id)?;
     server_rcon::refresh_instance_players(app, runtime, instance)
         .await
-        .map(with_current_server_version)
+        .map(|instance| runtime.with_instance_details(instance))
 }

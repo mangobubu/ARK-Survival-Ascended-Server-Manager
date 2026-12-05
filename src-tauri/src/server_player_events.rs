@@ -1,4 +1,8 @@
-#[derive(Clone, Debug, PartialEq, Eq)]
+use crate::rcon_players::{RconPlayer, split_player_identity};
+use regex::Regex;
+use std::sync::LazyLock;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PlayerServerEventKind {
     Joined,
     Left,
@@ -6,7 +10,7 @@ pub(crate) enum PlayerServerEventKind {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PlayerServerEvent {
-    pub(crate) player_name: String,
+    pub(crate) player: RconPlayer,
     pub(crate) kind: PlayerServerEventKind,
 }
 
@@ -18,10 +22,10 @@ impl PlayerServerEvent {
         }
     }
 
-    pub(crate) fn application_message(&self) -> String {
+    pub(crate) fn message(&self) -> String {
         match self.kind {
-            PlayerServerEventKind::Joined => format!("{} 加入了服务器", self.player_name),
-            PlayerServerEventKind::Left => format!("{} 退出了服务器", self.player_name),
+            PlayerServerEventKind::Joined => format!("{} 加入了服务器", self.player.name),
+            PlayerServerEventKind::Left => format!("{} 退出了服务器", self.player.name),
         }
     }
 }
@@ -47,6 +51,16 @@ const LEFT_BEFORE_MARKERS: &[&str] = &[
 ];
 
 const JOINED_AFTER_MARKERS: &[&str] = &["join succeeded:"];
+
+// 只匹配行首的引擎时间、帧号、游戏日志时间和日志类别，玩家信息也可能含有方括号和冒号。
+static SERVER_LOG_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"^(?:\[[0-9 .:\-]+\]\s*)*",
+        r"(?:(?:[0-9]{4}\.[0-9]{2}\.[0-9]{2}_[0-9]{2}\.[0-9]{2}\.[0-9]{2}|",
+        r"Log[A-Za-z0-9_]*|Display|Verbose|VeryVerbose|Warning|Server):\s*)*"
+    ))
+    .unwrap()
+});
 
 pub(crate) fn parse_player_server_event(line: &str) -> Option<PlayerServerEvent> {
     let normalized = line.to_ascii_lowercase();
@@ -83,11 +97,8 @@ fn parse_before_marker(
 ) -> Option<PlayerServerEvent> {
     markers.iter().find_map(|marker| {
         let index = normalized.find(marker)?;
-        let player_name = normalize_player_name(&line[..index], true)?;
-        Some(PlayerServerEvent {
-            player_name,
-            kind: kind.clone(),
-        })
+        let player = parse_log_player(&line[..index], true)?;
+        Some(PlayerServerEvent { player, kind })
     })
 }
 
@@ -100,18 +111,19 @@ fn parse_after_marker(
     markers.iter().find_map(|marker| {
         let index = normalized.find(marker)?;
         let start = index + marker.len();
-        let player_name = normalize_player_name(&line[start..], false)?;
-        Some(PlayerServerEvent {
-            player_name,
-            kind: kind.clone(),
-        })
+        let player = parse_log_player(&line[start..], false)?;
+        Some(PlayerServerEvent { player, kind })
     })
 }
 
-fn normalize_player_name(raw: &str, strip_log_prefix: bool) -> Option<String> {
+fn parse_log_player(raw: &str, strip_log_prefix: bool) -> Option<RconPlayer> {
     let mut candidate = raw.trim();
     if strip_log_prefix {
         candidate = strip_server_log_prefix(candidate);
+    }
+    // ASA 已用身份字段界定了完整的显示名，括号、空格和标点也可能属于名字。
+    if let Some((name, id)) = split_player_identity(candidate) {
+        return is_valid_player_name(name).then(|| RconPlayer::new(name, id));
     }
     candidate = strip_player_word(candidate);
     candidate = strip_wrapping_marks(candidate);
@@ -119,21 +131,17 @@ fn normalize_player_name(raw: &str, strip_log_prefix: bool) -> Option<String> {
     candidate = strip_wrapping_marks(candidate);
 
     if is_valid_player_name(candidate) {
-        Some(candidate.to_string())
+        Some(RconPlayer::name_only(candidate))
     } else {
         None
     }
 }
 
 fn strip_server_log_prefix(raw: &str) -> &str {
-    let mut candidate = raw.trim();
-    if let Some(index) = candidate.rfind(']') {
-        candidate = candidate[index + 1..].trim();
-    }
-    if let Some(index) = candidate.rfind(':') {
-        candidate = candidate[index + 1..].trim();
-    }
-    candidate
+    let raw = raw.trim_start_matches('\u{feff}').trim_start();
+    SERVER_LOG_PREFIX
+        .find(raw)
+        .map_or(raw, |prefix| &raw[prefix.end()..])
 }
 
 fn strip_player_word(raw: &str) -> &str {
@@ -197,9 +205,9 @@ mod tests {
         )
         .expect("应识别加入日志");
 
-        assert_eq!(parsed.player_name, "Mango");
+        assert_eq!(parsed.player.name, "Mango");
         assert_eq!(parsed.kind, PlayerServerEventKind::Joined);
-        assert_eq!(parsed.application_message(), "Mango 加入了服务器");
+        assert_eq!(parsed.message(), "Mango 加入了服务器");
     }
 
     #[test]
@@ -207,7 +215,7 @@ mod tests {
         let parsed = parse_player_server_event("LogShooterGame: Player '甜甜圈' joined the server")
             .expect("应识别带引号的加入日志");
 
-        assert_eq!(parsed.player_name, "甜甜圈");
+        assert_eq!(parsed.player.name, "甜甜圈");
         assert_eq!(parsed.kind, PlayerServerEventKind::Joined);
     }
 
@@ -216,7 +224,7 @@ mod tests {
         let parsed = parse_player_server_event("LogNet: Join succeeded: Tribe Runner")
             .expect("应识别 Join succeeded 加入日志");
 
-        assert_eq!(parsed.player_name, "Tribe Runner");
+        assert_eq!(parsed.player.name, "Tribe Runner");
         assert_eq!(parsed.kind, PlayerServerEventKind::Joined);
     }
 
@@ -224,9 +232,34 @@ mod tests {
     fn parses_left_this_ark_game_log() {
         let parsed = parse_player_server_event("Mango left this ARK!").expect("应识别退出日志");
 
-        assert_eq!(parsed.player_name, "Mango");
+        assert_eq!(parsed.player.name, "Mango");
         assert_eq!(parsed.kind, PlayerServerEventKind::Left);
-        assert_eq!(parsed.application_message(), "Mango 退出了服务器");
+        assert_eq!(parsed.message(), "Mango 退出了服务器");
+    }
+
+    #[test]
+    fn parses_asa_file_join_and_leave_with_player_identity() {
+        for (suffix, kind) in [
+            ("joined this ARK!", PlayerServerEventKind::Joined),
+            ("left this ARK!", PlayerServerEventKind::Left),
+        ] {
+            let line = format!(
+                "[2026.12.05-15.33.02:487][356]2026.12.05_15.33.02: ManGo [UniqueNetId:0123abcd Platform:None] {suffix}"
+            );
+            let event = parse_player_server_event(&line).unwrap();
+            assert_eq!(event.player, RconPlayer::new("ManGo", "0123abcd"));
+            assert_eq!(event.kind, kind);
+        }
+    }
+
+    #[test]
+    fn preserves_punctuation_in_names_and_ignores_identity_without_a_name() {
+        let prefix = "[2026.12.05-15.33.02:487] [ 42]LogShooterGame: Display: ";
+        let suffix = "[UniqueNetId:0123abcd Platform:PC] joined this ARK!";
+        let name = "[007] 方舟: 旅人 [CN] - 北区!";
+        let event = parse_player_server_event(&format!("{prefix}{name} {suffix}")).unwrap();
+        assert_eq!(event.player, RconPlayer::new(name, "0123abcd"));
+        assert!(parse_player_server_event(&format!("{prefix}{suffix}")).is_none());
     }
 
     #[test]
@@ -234,7 +267,7 @@ mod tests {
         let parsed = parse_player_server_event("LogShooterGame: Player 'Mango' logged out")
             .expect("应识别登出日志");
 
-        assert_eq!(parsed.player_name, "Mango");
+        assert_eq!(parsed.player.name, "Mango");
         assert_eq!(parsed.kind, PlayerServerEventKind::Left);
     }
 

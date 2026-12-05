@@ -1,7 +1,7 @@
 mod install_update;
 mod open_paths;
 
-pub(crate) use install_update::install_or_update_instance_inner;
+pub(crate) use install_update::{check_updates_on_start, install_or_update_instance_inner};
 pub(crate) use open_paths::open_directory;
 
 use crate::{
@@ -19,7 +19,6 @@ use crate::{
         restart_instance_for_runtime, start_instance_for_runtime, stop_instance_for_runtime,
     },
     server_rcon,
-    server_version::with_current_server_version,
     sync_events::{
         ADD_INSTANCE_CREATED_EVENT, INSTANCE_DELETED_EVENT, LOGS_CLEARED_EVENT, LOGS_RESET_EVENT,
     },
@@ -44,9 +43,7 @@ pub fn create_instance(
     payload: AddInstancePayload,
 ) -> Result<ServerInstance, String> {
     let auto_install = payload.auto_install;
-    let instance = runtime
-        .create_instance(payload)
-        .map(with_current_server_version)?;
+    let instance = runtime.with_instance_details(runtime.create_instance(payload)?);
     emit_instance_created_log(&app, runtime.inner(), &instance)?;
     let firewall_rules = windows_firewall::ensure_instance_firewall_rules(&instance)?;
     if !firewall_rules.is_empty() {
@@ -80,9 +77,18 @@ pub async fn apply_instance_config(
     instance_id: String,
     config: Value,
     mods: Vec<ModItem>,
+    source_client_id: Option<String>,
 ) -> Result<ServerInstance, String> {
     let runtime = runtime.inner().clone();
-    apply_instance_config_and_restart_for_runtime(app, runtime, instance_id, config, mods).await
+    apply_instance_config_and_restart_for_runtime(
+        app,
+        runtime,
+        instance_id,
+        config,
+        mods,
+        source_client_id,
+    )
+    .await
 }
 
 #[tauri::command]

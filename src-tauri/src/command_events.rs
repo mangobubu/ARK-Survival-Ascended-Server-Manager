@@ -1,7 +1,6 @@
 use crate::{
     app_state::{AppRuntime, now_millis},
     models::JobProgress,
-    server_version::with_current_server_version,
     steamcmd_progress::TransferSnapshot,
     sync_events::{
         INSTANCE_STATUS_EVENT, INSTANCES_CHANGED_EVENT, JOB_PROGRESS_EVENT, LOG_LINE_EVENT,
@@ -37,7 +36,7 @@ pub(crate) fn emit_status(
     runtime: &AppRuntime,
     instance_id: &str,
 ) -> Result<(), String> {
-    let instance = with_current_server_version(runtime.get_instance(instance_id)?);
+    let instance = runtime.with_instance_details(runtime.get_instance(instance_id)?);
     publish_sync_event(app, INSTANCE_STATUS_EVENT, instance)
         .map_err(|error| format!("发送实例状态事件失败：{error}"))
 }

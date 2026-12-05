@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Empty } from 'antd'
-import type { ServerConfig, ServerStatus } from './types'
+import type { ServerConfig, ServerInstance, ServerStatus } from './types'
 
 export function Logo() {
   return (
@@ -42,8 +42,17 @@ export function statusMeta(status: ServerStatus) {
   return { color: 'default', text: '⊖ 已停止' }
 }
 
-export function canDeleteInstance(status: ServerStatus) {
+export function isInstanceInactive(status: ServerStatus) {
   return status === 'stopped' || status === 'error'
+}
+
+export function instanceStopAction(status: ServerStatus) {
+  if (status === 'stopped' || status === 'stopping') return null
+  return status === 'updating' ? 'cancelUpdate' : 'stop'
+}
+
+export function serverApiAction(item: ServerInstance) {
+  return item.serverApiInstalled ? '更新 ASA Server API' : '部署 ASA Server API'
 }
 
 export function formatServerVersion(serverVersion?: string | null, versionState?: string) {

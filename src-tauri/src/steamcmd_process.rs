@@ -4,6 +4,7 @@ pub(crate) use output::{OutputLines, read_output_lines};
 
 #[cfg(windows)]
 use std::{
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -129,10 +130,7 @@ pub(crate) fn process_is_running(_pid: u32) -> Result<bool, String> {
 
 #[cfg(windows)]
 pub(crate) fn process_matches_executable(pid: u32, expected: &Path) -> Result<bool, String> {
-    Ok(executable_paths_match(
-        &process_executable_path(pid)?,
-        expected,
-    ))
+    Ok(open_matching_process(pid, expected)?.is_some())
 }
 
 #[cfg(not(windows))]
@@ -144,7 +142,10 @@ pub(crate) fn process_matches_executable(
 }
 
 #[cfg(windows)]
-fn process_executable_path(pid: u32) -> Result<PathBuf, String> {
+pub(crate) fn open_matching_process(
+    pid: u32,
+    expected: &Path,
+) -> Result<Option<OwnedHandle>, String> {
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if handle.is_null() {
@@ -154,12 +155,13 @@ fn process_executable_path(pid: u32) -> Result<PathBuf, String> {
             ));
         }
 
+        let handle = OwnedHandle::from_raw_handle(handle);
         let mut buffer = vec![0_u16; MAX_PROCESS_IMAGE_PATH];
         let mut length = MAX_PROCESS_IMAGE_PATH as u32;
-        let ok = QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut length);
-        let query_error = (ok == 0).then(std::io::Error::last_os_error);
-        let _ = CloseHandle(handle);
-        if let Some(error) = query_error {
+        if QueryFullProcessImageNameW(handle.as_raw_handle(), 0, buffer.as_mut_ptr(), &mut length)
+            == 0
+        {
+            let error = std::io::Error::last_os_error();
             return Err(format!("无法读取进程 PID {pid} 的可执行文件路径：{error}"));
         }
         if length == 0 {
@@ -167,7 +169,8 @@ fn process_executable_path(pid: u32) -> Result<PathBuf, String> {
         }
 
         buffer.truncate(length as usize);
-        Ok(PathBuf::from(String::from_utf16_lossy(&buffer)))
+        let actual = PathBuf::from(String::from_utf16_lossy(&buffer));
+        Ok(executable_paths_match(&actual, expected).then_some(handle))
     }
 }
 

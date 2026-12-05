@@ -1,12 +1,13 @@
 import { Button, Input, InputNumber, Select } from 'antd'
 import type { ReactNode } from 'react'
-import { iniFields, iniFieldVisible } from './asaIniFields'
+import { iniFields, iniFieldVisible, type InstanceMap } from './asaIniFields'
 import { Field } from './configPanelLayout'
-import type { ServerConfig, ServerInstance } from './types'
+import HostNetworkAddressSelect from './HostNetworkAddressSelect'
+import type { ServerConfig } from './types'
 
 type Change = <K extends keyof ServerConfig>(key: K, value: ServerConfig[K]) => void
 
-export function renderIniFieldGroups(config: ServerConfig, onChange: Change, instance: ServerInstance) {
+export function renderIniFieldGroups(config: ServerConfig, onChange: Change, instance: InstanceMap) {
   const groups: Partial<Record<string, ReactNode[]>> = {}
   for (const field of iniFields) {
     const { spec } = field
@@ -31,15 +32,18 @@ export function renderIniFieldGroups(config: ServerConfig, onChange: Change, ins
       />
     } else {
       const value = config[field.key]
+      if (field.key === 'multiHomeAddress') {
+        control = <HostNetworkAddressSelect label={spec.label} value={value} onChange={ip => onChange(field.key, ip)} />
+      } else if (spec.format === 'message') {
+        control = <Input.TextArea aria-label={spec.label} rows={2} placeholder="玩家登录时显示的消息"
+          value={(value ?? '').replace(/\\n/g, '\n')}
+          onChange={event => onChange(field.key, event.target.value.replace(/\r\n?|\n/g, '\\n'))} />
+      } else {
+        control = <Input aria-label={spec.label} value={value ?? ''} placeholder={spec.default?.toString() ?? '沿用游戏默认'}
+          onChange={event => onChange(field.key, event.target.value)} />
+      }
       control = <div>
-        {spec.format === 'message' ? (
-          <Input.TextArea aria-label={spec.label} rows={2} placeholder="玩家登录时显示的消息"
-            value={(value ?? '').replace(/\\n/g, '\n')}
-            onChange={event => onChange(field.key, event.target.value.replace(/\r\n?|\n/g, '\\n'))} />
-        ) : (
-          <Input aria-label={spec.label} value={value ?? ''} placeholder={spec.default?.toString() ?? '沿用游戏默认'}
-            onChange={event => onChange(field.key, event.target.value)} />
-        )}
+        {control}
         {value != null && <Button size="small" type="link" onClick={() => onChange(field.key, null)}>恢复默认</Button>}
       </div>
     }

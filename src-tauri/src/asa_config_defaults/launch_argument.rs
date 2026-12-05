@@ -79,6 +79,11 @@ pub(super) const DEFAULTS: &[AsaConfigDefault] = &[
         Target::LaunchArgument,
     ),
     default(
+        "altSaveDirectoryName",
+        DefaultValue::Text(""),
+        Target::LaunchArgument,
+    ),
+    default(
         "serverGameLog",
         DefaultValue::Bool(true),
         Target::LaunchArgument,

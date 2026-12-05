@@ -151,7 +151,7 @@ export const defaultConfig: ServerConfig = {
   preventHibernation: false, stasisKeepControllers: false, useStructureStasisGrid: true, alwaysTickDedicatedSkeletalMeshes: false,
   gbUsageToForceRestart: 35, serverPlatform: 'ALL', activeEvent: '', useDynamicConfig: false, customDynamicConfigUrl: '',
   noDinos: false, noWildBabies: false, disableCustomCosmetics: false, unstasisDinoObstructionCheck: false,
-  useServerNetSpeedCheck: false, noSound: false, customLaunchArgs: '-culture=zh',
+  useServerNetSpeedCheck: false, noSound: false, customLaunchArgs: '-culture=zh', altSaveDirectoryName: '',
   customServerSettings: '', customGameIniSettings: '', customEngineIniSettings: '',
   serverGameLog: true, serverGameLogIncludeTribe: true, adminLogging: true, chatLogging: true,
   logLevel: 'normal', rotateSizeMb: 100, logRetentionDays: 14, logPath: 'ShooterGame/Saved/Logs',

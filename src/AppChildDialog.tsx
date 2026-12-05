@@ -1,4 +1,4 @@
-import { Suspense, lazy } from 'react'
+import { Suspense, lazy, memo } from 'react'
 import { Modal } from 'antd'
 import { PanelLoading } from './appShell'
 import type { ServerInstance } from './types'
@@ -24,7 +24,7 @@ function dialogWidth(dialog: WebDialogState) {
   return 780
 }
 
-export default function AppChildDialog({ dialog, onClose }: AppChildDialogProps) {
+export default memo(function AppChildDialog({ dialog, onClose }: AppChildDialogProps) {
   return (
     <Modal
       className="web-child-dialog"
@@ -52,4 +52,4 @@ export default function AppChildDialog({ dialog, onClose }: AppChildDialogProps)
       </Suspense>
     </Modal>
   )
-}
+})

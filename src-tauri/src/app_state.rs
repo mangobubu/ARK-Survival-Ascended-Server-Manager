@@ -5,8 +5,8 @@ use crate::{
         migrate_manager_data_secrets, read_data, settings_config_contains_unprotected_secret,
         settings_config_path, write_data,
     },
+    asa_server_api::InstalledApiVersions,
     models::{GlobalSettings, LogLine, ModItem, ServerInstance},
-    rcon_players::RconPlayer,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -25,19 +25,22 @@ mod player_presence;
 mod runtime_tasks;
 mod time;
 
-use paths::resolve_app_data_dir;
-pub use time::{current_time_text, current_timestamp_text, now_millis};
 use crate::asa_server_process::TrackedServerProcess;
+use paths::resolve_app_data_dir;
+use player_presence::InstancePlayerPresence;
+pub(crate) use runtime_tasks::UpdateOperationGuard;
+pub use time::{current_time_text, current_timestamp_text, now_millis};
 
 #[derive(Clone)]
 pub struct AppRuntime {
     data_dir: Arc<PathBuf>,
+    api_versions: Arc<InstalledApiVersions>,
     data: Arc<Mutex<ManagerData>>,
     processes: Arc<Mutex<HashMap<String, TrackedServerProcess>>>,
     configuration_operation: Arc<Mutex<bool>>,
     lifecycle_operations: Arc<Mutex<HashSet<String>>>,
     update_cancels: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
-    online_players: Arc<Mutex<HashMap<String, Vec<RconPlayer>>>>,
+    online_players: Arc<Mutex<HashMap<String, InstancePlayerPresence>>>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -71,6 +74,7 @@ impl AppRuntime {
         }
         Ok(Self {
             data_dir: Arc::new(data_dir),
+            api_versions: Arc::default(),
             data: Arc::new(Mutex::new(data)),
             processes: Arc::new(Mutex::new(HashMap::new())),
             configuration_operation: Arc::new(Mutex::new(false)),
@@ -105,6 +109,7 @@ impl AppRuntime {
         &self,
         bundles: Vec<crate::models::InstanceConfigBundle>,
     ) -> Result<(usize, usize), String> {
+        let _configuration = self.begin_configuration_operation()?;
         self.persist_change(|data| {
             let mut imported = 0;
             let mut skipped = 0;
@@ -152,4 +157,4 @@ impl AppRuntime {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

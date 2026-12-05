@@ -132,10 +132,13 @@ export interface ServerInstance {
   clusterId: string
   description: string
   pid: number | null
+  memoryUsageBytes?: number
   lastStartedAt: string | null
   lastStoppedAt: string | null
   serverVersion: string
   versionState: string
+  serverApiInstalled?: boolean
+  serverApiVersion?: string
   lastError: string | null
   skipAutoUpdateOnStartOnce?: boolean
 }
@@ -163,6 +166,45 @@ export interface AddInstancePayload {
 }
 
 export type InstancePortKind = 'gamePort' | 'rconPort'
+
+export interface ProfileImportFile {
+  name: string
+  content: string
+  installPath?: string
+}
+
+export interface ProfileIssue {
+  key: string
+  label: string
+  reason: string
+  secret: boolean
+  choices: { source: string; value: string | null }[]
+}
+
+export interface ProfilePreview {
+  fileName: string
+  name: string
+  revision: string
+  installPath: string
+  issues: ProfileIssue[]
+  skipped: boolean
+  error: string | null
+  needsPath: boolean
+  apiSetup: boolean
+  legacyWipeSchedule: boolean
+}
+
+export type ProfileAnswer = { source: string } | { text: string }
+export interface ProfileDecision {
+  revision: string
+  answers: Record<string, ProfileAnswer>
+}
+
+export interface ProfileOutcome {
+  fileName: string
+  status: 'imported' | 'skipped' | 'failed'
+  message: string
+}
 
 export interface PortCheckResult {
   port: number
@@ -500,6 +542,7 @@ export interface ServerConfig extends ImportedIniData, IniOverrides {
   useServerNetSpeedCheck: boolean
   noSound: boolean
   customLaunchArgs: string
+  altSaveDirectoryName: string
   customServerSettings: string
   customGameIniSettings: string
   customEngineIniSettings: string
@@ -558,4 +601,10 @@ export interface HostDirectoryListing {
   entries: HostDirectoryEntry[]
   totalEntries: number
   truncated: boolean
+}
+
+export interface HostNetworkInterface {
+  name: string
+  connected: boolean
+  addresses: string[]
 }

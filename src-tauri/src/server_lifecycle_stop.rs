@@ -8,7 +8,6 @@ use crate::{
     server_lifecycle::{start_instance_after_config_saved, start_instance_task},
     server_lifecycle_monitor::bool_from_config,
     server_log_events::emit_server_console_log,
-    server_version::with_current_server_version,
     steamcmd_process::{kill_process_tree, process_is_running, process_matches_executable},
 };
 use serde_json::Value;
@@ -47,7 +46,7 @@ pub(crate) fn stop_instance_for_runtime(
         "停止请求已提交，后台正在停止实例",
     )? {
         StopPreparation::AlreadyStopped(instance) => {
-            return Ok(with_current_server_version(instance));
+            return Ok(runtime.with_instance_details(instance));
         }
         StopPreparation::Pending {
             previous_status,
@@ -79,7 +78,7 @@ pub(crate) fn stop_instance_for_runtime(
         }
     });
 
-    Ok(with_current_server_version(updated))
+    Ok(runtime.with_instance_details(updated))
 }
 
 fn prepare_instance_stop(
@@ -180,7 +179,7 @@ async fn stop_instance_task(
 
         let updated = runtime.set_instance_pid(&instance_id, None, ServerStatus::Stopped)?;
         emit_status(&app, &runtime, &instance_id)?;
-        return Ok(with_current_server_version(updated));
+        return Ok(runtime.with_instance_details(updated));
     }
 
     let config = runtime.get_config(&instance_id)?;
@@ -231,7 +230,7 @@ async fn stop_instance_task(
     emit_instance_log(&app, &runtime, &instance.name, "warn", "实例已停止")?;
     let updated = runtime.set_instance_pid(&instance_id, None, ServerStatus::Stopped)?;
     emit_status(&app, &runtime, &instance_id)?;
-    Ok(with_current_server_version(updated))
+    Ok(runtime.with_instance_details(updated))
 }
 
 async fn stop_tracked_process(child: &mut tokio::process::Child) -> Result<(), String> {
@@ -282,7 +281,8 @@ async fn stop_recovered_process(
     let executable = ark_config::server_executable(instance).ok_or_else(|| {
         format!("实例记录的 PID {pid} 仍在运行，但无法找到 ASA 服务端可执行文件以核验进程身份")
     })?;
-    let launcher = crate::asa_server_api::launch_executable(&executable);
+    let launcher =
+        crate::asa_server_api::ApiInstallation::detect(&executable).executable(&executable);
     let matches_server = || {
         if process_matches_executable(pid, &executable)? {
             return Ok(true);
@@ -367,6 +367,7 @@ pub(crate) async fn apply_instance_config_and_restart_for_runtime(
     instance_id: String,
     config: Value,
     mods: Vec<ModItem>,
+    source_client_id: Option<String>,
 ) -> Result<ServerInstance, String> {
     let config = normalize_required_rcon_config(config)?;
     instance_config_commands::validate_mods(&mods)?;
@@ -387,6 +388,7 @@ pub(crate) async fn apply_instance_config_and_restart_for_runtime(
         &instance_id,
         config,
         mods,
+        source_client_id.as_deref(),
         emit_instance_log,
     )?;
     start_instance_after_config_saved(app, runtime, instance_id).await

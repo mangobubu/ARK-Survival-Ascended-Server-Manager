@@ -1,33 +1,51 @@
 mod file_tail;
+#[cfg(test)]
+mod tests;
 
-pub(crate) use file_tail::attach_server_log_file_reader;
+pub(crate) use file_tail::{LogFileCursors, attach_server_log_file_reader};
 
 use crate::{
-    app_state::AppRuntime,
-    command_events::{emit_instance_log, publish_sync_event_best_effort},
-    models::{ServerInstance, ServerLogKind},
+    app_state::{AppRuntime, current_timestamp_text},
+    command_events::{emit_instance_log, emit_status, publish_sync_event_best_effort},
+    models::{ServerInstance, ServerLogKind, ServerStatus},
     server_log::{
         SharedServerLogDeduper, classify_server_log_level, should_skip_duplicate_server_log,
     },
-    server_log_events::emit_server_log,
-    server_player_events::{PlayerServerEventKind, parse_player_server_event},
-    server_version::{parse_asa_server_version, with_current_server_version},
+    server_log_events::{emit_player_event, emit_server_log},
+    server_player_events::parse_player_server_event,
+    server_version::parse_asa_server_version,
     sync_events::INSTANCE_STATUS_EVENT,
 };
-use std::time::Duration;
+use regex::Regex;
+use std::{
+    borrow::Cow,
+    sync::LazyLock,
+    time::{Duration, SystemTime},
+};
 use tauri::AppHandle;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 pub(crate) const SERVER_LOG_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const SERVER_LOG_MAX_PENDING_LINE_BYTES: usize = 8192;
 const PROCESS_LOG_READ_BUFFER_BYTES: usize = 4096;
+const STARTUP_COMPLETE_MESSAGE: &str =
+    "Server has completed startup and is now advertising for join.";
+static STARTUP_LOG_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"^(?:\[[0-9 .:\-]+\]\s*)*",
+        r"(?:(?:LogShooterGame|LogGameMode|LogInit|LogTemp):\s*)?(?:(?:Display|Log):\s*)?$"
+    ))
+    .unwrap()
+});
 
 struct ServerLogLineContext<'a> {
     app: &'a AppHandle,
     runtime: &'a AppRuntime,
     instance_id: &'a str,
     instance_name: &'a str,
+    started_at: SystemTime,
     deduper: &'a SharedServerLogDeduper,
+    source_label: Option<&'static str>,
 }
 
 pub(crate) fn attach_process_log_reader<R>(
@@ -37,6 +55,7 @@ pub(crate) fn attach_process_log_reader<R>(
     stream: Option<R>,
     level: &'static str,
     deduper: SharedServerLogDeduper,
+    started_at: SystemTime,
 ) where
     R: AsyncRead + Unpin + Send + 'static,
 {
@@ -51,6 +70,15 @@ pub(crate) fn attach_process_log_reader<R>(
         let mut stream = stream;
         let mut buffer = [0_u8; PROCESS_LOG_READ_BUFFER_BYTES];
         let mut pending = Vec::new();
+        let context = ServerLogLineContext {
+            app: &app,
+            runtime: &runtime,
+            instance_id: &instance_id,
+            instance_name: &instance_name,
+            started_at,
+            deduper: &deduper,
+            source_label: None,
+        };
 
         loop {
             let read = match stream.read(&mut buffer).await {
@@ -59,13 +87,6 @@ pub(crate) fn attach_process_log_reader<R>(
                 Err(_) => break,
             };
 
-            let context = ServerLogLineContext {
-                app: &app,
-                runtime: &runtime,
-                instance_id: &instance_id,
-                instance_name: &instance_name,
-                deduper: &deduper,
-            };
             append_log_bytes(
                 &context,
                 &mut pending,
@@ -76,13 +97,6 @@ pub(crate) fn attach_process_log_reader<R>(
         }
 
         if !pending.is_empty() {
-            let context = ServerLogLineContext {
-                app: &app,
-                runtime: &runtime,
-                instance_id: &instance_id,
-                instance_name: &instance_name,
-                deduper: &deduper,
-            };
             flush_pending_line(&context, &mut pending, level, ServerLogKind::Console);
         }
     });
@@ -125,8 +139,54 @@ fn handle_server_log_line(
     line: &str,
 ) {
     let line = line.trim();
-    if line.is_empty() || should_skip_duplicate_server_log(context.deduper, line) {
+    if line.is_empty() {
         return;
+    }
+    let message = match context.source_label {
+        Some(label) => Cow::Owned(format!("[{label}] {line}")),
+        None => Cow::Borrowed(line),
+    };
+    if should_skip_duplicate_server_log(context.deduper, &message) {
+        return;
+    }
+    let level = classify_server_log_level(line, fallback_level);
+    let _ = emit_server_log(
+        context.app,
+        context.runtime,
+        context.instance_name,
+        level,
+        &message,
+        server_log_kind,
+    );
+    if context.source_label.is_some() {
+        return;
+    }
+    match confirm_startup_from_log(
+        context.runtime,
+        context.instance_id,
+        context.started_at,
+        line,
+    ) {
+        Ok(true) => {
+            let _ = emit_status(context.app, context.runtime, context.instance_id);
+            let _ = emit_instance_log(
+                context.app,
+                context.runtime,
+                context.instance_name,
+                "success",
+                "服务端日志已确认启动完成，实例已进入运行中",
+            );
+        }
+        Ok(false) => {}
+        Err(error) => {
+            let _ = emit_instance_log(
+                context.app,
+                context.runtime,
+                context.instance_name,
+                "error",
+                &format!("确认服务端启动状态失败：{error}"),
+            );
+        }
     }
     if let Some(server_version) = parse_asa_server_version(line)
         && let Ok(updated) = context
@@ -136,45 +196,41 @@ fn handle_server_log_line(
         publish_sync_event_best_effort(
             context.app,
             INSTANCE_STATUS_EVENT,
-            with_current_server_version(updated),
+            context.runtime.with_instance_details(updated),
         );
     }
-    let level = classify_server_log_level(line, fallback_level);
-    let _ = emit_server_log(
-        context.app,
-        context.runtime,
-        context.instance_name,
-        level,
-        line,
-        server_log_kind,
-    );
     if let Some(player_event) = parse_player_server_event(line) {
-        let should_emit = match player_event.kind {
-            PlayerServerEventKind::Joined => context
-                .runtime
-                .record_player_joined_name(context.instance_id, &player_event.player_name)
-                .unwrap_or(true),
-            PlayerServerEventKind::Left => context
-                .runtime
-                .record_player_left_name(context.instance_id, &player_event.player_name)
-                .unwrap_or(true),
-        };
+        let should_emit = context
+            .runtime
+            .record_player_log_event(context.instance_id, &player_event)
+            .unwrap_or(true);
         if !should_emit {
             return;
         }
-        let _ = emit_instance_log(
+        let _ = emit_player_event(
             context.app,
             context.runtime,
             context.instance_name,
-            player_event.level(),
-            &player_event.application_message(),
+            &player_event,
         );
     }
 }
 
-fn is_instance_process_tracked(runtime: &AppRuntime, instance_id: &str) -> bool {
-    runtime
-        .lock_processes()
-        .map(|processes| processes.contains_key(instance_id))
-        .unwrap_or(false)
+fn confirm_startup_from_log(
+    runtime: &AppRuntime,
+    instance_id: &str,
+    started_at: SystemTime,
+    line: &str,
+) -> Result<bool, String> {
+    let Some((prefix, _)) = line.split_once(STARTUP_COMPLETE_MESSAGE) else {
+        return Ok(false);
+    };
+    if !STARTUP_LOG_PREFIX.is_match(prefix.trim_start_matches('\u{feff}').trim()) {
+        return Ok(false);
+    }
+    runtime.update_starting_instance(instance_id, started_at, |instance| {
+        instance.status = ServerStatus::Running;
+        instance.last_started_at = Some(current_timestamp_text());
+        instance.last_error = None;
+    })
 }

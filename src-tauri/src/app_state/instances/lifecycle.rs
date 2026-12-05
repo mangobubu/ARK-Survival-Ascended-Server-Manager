@@ -76,6 +76,21 @@ impl AppRuntime {
     }
 
     pub fn create_instance(&self, payload: AddInstancePayload) -> Result<ServerInstance, String> {
+        self.create_from_payload(payload, false)
+    }
+
+    pub(crate) fn adopt_profile_instance(
+        &self,
+        payload: AddInstancePayload,
+    ) -> Result<ServerInstance, String> {
+        self.create_from_payload(payload, true)
+    }
+
+    fn create_from_payload(
+        &self,
+        payload: AddInstancePayload,
+        adopt_existing: bool,
+    ) -> Result<ServerInstance, String> {
         let _configuration = self.begin_configuration_operation()?;
         validate_instance_payload(&payload)?;
 
@@ -89,6 +104,18 @@ impl AppRuntime {
 
         {
             let data = self.lock()?;
+            if adopt_existing {
+                use crate::instance_runtime_config::install_path_key;
+                let key = install_path_key(&payload.install_path);
+                if !install_path.is_dir()
+                    || data
+                        .instances
+                        .iter()
+                        .any(|item| install_path_key(&item.install_path) == key)
+                {
+                    return Err("实例目录已被接管或已移动，请重新预览".into());
+                }
+            }
             if data.instances.iter().any(|item| item.id == id) {
                 return Err(format!("实例 ID 已存在：{id}"));
             }
@@ -121,10 +148,13 @@ impl AppRuntime {
             cluster_id: payload.cluster_id.trim().to_string(),
             description: payload.description.trim().to_string(),
             pid: None,
+            memory_usage_bytes: None,
             last_started_at: None,
             last_stopped_at: None,
             server_version: String::new(),
             version_state: "未安装".to_string(),
+            server_api_installed: None,
+            server_api_version: None,
             last_error: None,
             skip_auto_update_on_start_once: false,
         };

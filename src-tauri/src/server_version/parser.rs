@@ -5,6 +5,13 @@ pub(crate) fn parse_asa_server_version(content: &str) -> Option<String> {
         .find_map(parse_asa_server_version_line)
 }
 
+pub(super) fn parse_official_server_status(content: &str) -> Option<String> {
+    content.lines().find_map(|line| {
+        let (_, status) = line.split_once("ARK Official Server Network Status:")?;
+        scan_semantic_version(status, 0, true)
+    })
+}
+
 pub(crate) fn normalize_server_version_value(value: &str) -> Option<String> {
     let value = value.trim();
     if value.is_empty() {
@@ -14,11 +21,16 @@ pub(crate) fn normalize_server_version_value(value: &str) -> Option<String> {
 }
 
 fn parse_asa_server_version_line(line: &str) -> Option<String> {
+    let lower = line.to_ascii_lowercase();
+    if lower.contains("ark official server network")
+        || crate::asa_server_api::version_from_log_line(line).is_some()
+    {
+        return None;
+    }
     if let Some(version) = scan_semantic_version(line, 0, true) {
         return Some(version);
     }
 
-    let lower = line.to_ascii_lowercase();
     [
         "server version",
         "servers version",

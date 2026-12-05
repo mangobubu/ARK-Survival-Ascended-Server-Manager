@@ -116,6 +116,24 @@ fn 第一阶段导出升级与表单清除保留未支持的属性索引() {
 }
 
 #[test]
+fn 切换和清除网卡地址时只更新会话节的绑定地址() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut instance = test_instance("network-binding", ServerStatus::Stopped);
+    instance.install_path = temp.path().display().to_string();
+    let mut previous = None;
+    for address in [Some("192.0.2.18"), Some("2001:db8::18"), None] {
+        let config = json!({ "multiHomeEnabled": true, "multiHomeAddress": address });
+        let applied =
+            ark_config::apply_with_previous(&instance, &config, &[], previous.as_ref()).unwrap();
+        let text = fs::read_to_string(applied.game_user_settings_path).unwrap();
+        let ini = IniDocument::parse(IniFile::User, &text);
+        assert_eq!(ini.peek("SessionSettings", "MultiHome"), address);
+        assert_eq!(ini.peek("MultiHome", "MultiHome"), Some("True"));
+        previous = Some(applied.config);
+    }
+}
+
+#[test]
 fn 指定节中的同名键独立读写且公告保留内容() {
     let temp = tempfile::tempdir().unwrap();
     let mut instance = test_instance("sections", ServerStatus::Stopped);

@@ -1,6 +1,10 @@
 mod tracked;
+#[cfg(windows)]
+mod windows_query;
 
 pub(crate) use tracked::TrackedServerProcess;
+#[cfg(windows)]
+pub(crate) use windows_query::recovered_working_set_bytes;
 
 #[cfg(windows)]
 use std::sync::{Mutex, OnceLock};

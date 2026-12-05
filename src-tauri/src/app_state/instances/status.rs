@@ -2,8 +2,45 @@ use crate::{
     app_state::{AppRuntime, current_timestamp_text},
     models::{ServerInstance, ServerStatus},
 };
+use std::time::SystemTime;
 
 impl AppRuntime {
+    pub(crate) fn update_starting_instance(
+        &self,
+        instance_id: &str,
+        started_at: SystemTime,
+        update: impl FnOnce(&mut ServerInstance),
+    ) -> Result<bool, String> {
+        {
+            // 停服或重启后，旧日志读取任务仍可能送来上一轮启动的完成行。
+            let mut processes = self.lock_processes()?;
+            let Some(process) = processes
+                .get_mut(instance_id)
+                .filter(|process| process.started_at == started_at)
+            else {
+                return Ok(false);
+            };
+            if process
+                .try_wait()
+                .map_err(|error| format!("检查启动进程状态失败：{error}"))?
+                .is_some()
+            {
+                return Ok(false);
+            }
+            let mut data = self.lock()?;
+            let Some(instance) = data
+                .instances
+                .iter_mut()
+                .find(|item| item.id == instance_id && item.status == ServerStatus::Starting)
+            else {
+                return Ok(false);
+            };
+            update(instance);
+        }
+        self.persist()?;
+        Ok(true)
+    }
+
     pub fn update_instance_status(
         &self,
         instance_id: &str,
@@ -85,7 +122,6 @@ impl AppRuntime {
         pid: Option<u32>,
         status: ServerStatus,
     ) -> Result<ServerInstance, String> {
-        let timestamp = current_timestamp_text();
         let updated = {
             let mut data = self.lock()?;
             let instance = data
@@ -95,12 +131,8 @@ impl AppRuntime {
                 .ok_or_else(|| format!("未找到服务器实例：{instance_id}"))?;
             instance.pid = pid;
             instance.status = status.clone();
-            if status == ServerStatus::Running {
-                instance.last_started_at = Some(timestamp.clone());
-                instance.last_error = None;
-            }
             if status == ServerStatus::Stopped {
-                instance.last_stopped_at = Some(timestamp);
+                instance.last_stopped_at = Some(current_timestamp_text());
                 instance.players = 0;
             }
             if status == ServerStatus::Error {

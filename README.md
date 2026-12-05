@@ -32,10 +32,23 @@
 - **实例管理**：创建实例、校验端口、维护状态、安装路径、RCON 端口和运行信息。
 - **配置渲染**：根据界面配置生成 `GameUserSettings.ini`、`Game.ini` 和 ASA 启动参数。
 - **服务端安装/更新**：通过 SteamCMD 匿名登录执行 ASA Dedicated Server `2430930` 的 `app_update validate`。
-- 在已安装并停止的实例上打开 **更多 → 部署 ASA Server API**。管理器每次查询官方最新版本，已是最新版会直接提示。下载过的 ZIP 会按版本保存在管理器数据目录的 `cache/asa-server-api` 中，供其他实例复用。更新保留现有 API 和插件的 `config.json`，下次启动实例时加载 API。[ASA Server API 官方资源](https://ark-server-api.com/resources/asa-server-api.31/)
+- 实例的 **更多** 菜单会根据 Win64 目录显示 **部署 ASA Server API** 或 **更新 ASA Server API**。已停止、或启动失败且进程已退出的实例均可操作。手动安装的 API 也会被识别。实例列表会在游戏版本下方显示本机已安装的 API 版本，检测到 API 文件但无法确认版本时显示「API 版本未识别」。启动时使用 `AsaApiLoader.exe`，安装了官方 `version.dll` 加载器时则由游戏进程加载。更新保留现有 API 和插件的 `config.json`，按版本复用 `cache/asa-server-api` 中的下载包。[ASA Server API 官方资源](https://ark-server-api.com/resources/asa-server-api.31/)
 - **进程控制**：启动 ASA 服务端可执行文件，捕获 stdout/stderr，停止时优先通过 RCON 保存世界。
-- **日志与状态事件**：Rust 后台推送 `asa:log-line` 和 `asa:instance-status` 事件，主窗口实时刷新。
+- **日志与状态事件**：玩家加入或退出时，管理器在「应用日志」和对应实例的「服务端窗口日志」各显示一条中文提示。右侧「游戏日志文件」可查看 ASA 写入文件的原文。Rust 后台推送 `asa:log-line` 和 `asa:instance-status` 事件，主窗口实时刷新。
 - **备份与导入导出**：压缩 `ShooterGame/Saved`，支持实例/集群 JSON 导出与导入。
+- **迁移旧管理器配置**：在「快捷操作 → 批量导入 .profile」选择 Profiles 文件夹或多份配置。预览会核对 ASA 安装目录中的 INI、地图存档和启动日志，仅列出需要补填或选择来源的项目。确认导入会将配置写回原服务端目录，请先停止所选旧服。重复导入会跳过已登记的目录。
+
+## CurseForge 模组启动诊断
+
+在 **集群日志 / 实例状态** 选择实例，右侧 **游戏日志文件** 会实时显示本次启动的游戏日志和带 `[ArkApi]` 的加载器日志。模组查询和校验可查看游戏输出的 `LogCFCore` 行。SDK 允许共享读取独立日志时，对应行显示为 `[CFCore]`。模组查询返回 `serverUnreachable` 并导致实例退出时，在 **应用日志** 查看本次启动的诊断。管理器核对 `ShooterGame.log` 和 CFCore 的 `ModsUserData/logs`，从目标请求中提取游戏实际输出的 HTTP、libcurl 或 Windows 错误码。已有自定义 `-LogCmds` 的实例沿用原设置。[CurseForge SDK 错误说明](https://docs.curseforge.com/docs/game-integration/unreal/error-handling/) · [Unreal Engine 日志设置](https://dev.epicgames.com/documentation/unreal-engine/logging-in-unreal-engine)
+
+如果游戏只输出 `serverUnreachable`，请在管理员 PowerShell 中从本项目根目录运行以下命令，把路径换成实例的安装目录。看到“跟踪已就绪”后，从管理器启动该实例。
+
+```powershell
+.\scripts\Trace-CurseForgeStartup.ps1 -InstallPath 'D:\ASA\Valguero' -Seconds 120
+```
+
+脚本使用 Windows Performance Recorder 采集 ASA 游戏进程的 DNS、Winsock、WinHTTP 和 Schannel 事件。游戏退出或到达时限时会停止跟踪，在本机临时目录保存 ETL，并按所选实例的游戏 PID 显示非零错误码、时间和可用的目标地址。核对目标地址和时间时，注意游戏日志使用 UTC，脚本使用本机时间。HTTPS 服务返回的 HTTP 错误优先查看游戏日志。[Windows Performance Recorder](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/wpr-command-line-options)
 
 ## SteamCMD 初始化
 

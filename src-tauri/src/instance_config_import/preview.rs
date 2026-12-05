@@ -18,6 +18,13 @@ pub fn read_server_directory_config(path: &Path) -> Result<ImportedServerConfigP
     let selected_path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let config_dir = locate_config_dir(&selected_path);
     let install_path = infer_install_path(&selected_path, &config_dir);
+    read_install_config(&install_path, &config_dir)
+}
+
+pub(crate) fn read_install_config(
+    install_path: &Path,
+    config_dir: &Path,
+) -> Result<ImportedServerConfigPreview, String> {
     let mut config = Map::new();
     let mut found_files = Vec::new();
     let mut warnings = Vec::new();
@@ -43,11 +50,11 @@ pub fn read_server_directory_config(path: &Path) -> Result<ImportedServerConfigP
         warnings.push("未在所选目录下找到 ASA 服务端配置文件".to_string());
     }
 
-    let mut preview = build_preview(&install_path, config, mods, found_files, warnings);
+    let mut preview = build_preview(install_path, config, mods, found_files, warnings);
     crate::ark_config_ini::overrides::upgrade(&mut preview.config)?;
     preview.managed_fields = fields.into_iter().collect();
-    fill_missing_preview_name(&mut preview, &install_path);
-    fill_preview_map_from_saved_arks(&mut preview, &install_path);
+    fill_missing_preview_name(&mut preview, install_path);
+    fill_preview_map_from_saved_arks(&mut preview, install_path);
 
     Ok(preview)
 }

@@ -57,11 +57,11 @@ fn parses_manifest_download_progress() {
 }
 
 #[test]
-fn parses_official_asa_server_version_text() {
+fn parses_installed_asa_server_version_text() {
     assert_eq!(
         parse_asa_server_version("Current ARK Official Server Network Servers Version: v89.24")
             .as_deref(),
-        Some("v89.24")
+        None
     );
     assert_eq!(
         parse_asa_server_version("2026.07.03 Log: Server Version: 89.24").as_deref(),
@@ -88,13 +88,13 @@ fn reads_installed_server_version_from_saved_server_log() {
     std::fs::create_dir_all(&log_dir).expect("创建日志目录");
     std::fs::write(
         log_dir.join("server.log"),
-        "Current ARK Official Server Network Servers Version: v89.24",
+        "LogShooterGame: ARK Version: 89.23\nCurrent ARK Official Server Network Servers Version: v89.24",
     )
     .expect("写入服务端日志");
 
     assert_eq!(
         read_installed_server_version(temp.path()).as_deref(),
-        Some("v89.24")
+        Some("v89.23")
     );
 }
 

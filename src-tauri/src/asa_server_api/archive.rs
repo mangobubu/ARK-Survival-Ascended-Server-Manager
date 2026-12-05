@@ -1,4 +1,4 @@
-use super::{CORE, LOADER, RECEIPT, check_cancel};
+use super::{CORE, LOADER, RECEIPT, check_cancel, release};
 use crate::instance_file_manager::validate_entry_name;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -130,7 +130,6 @@ impl Receipt {
         {
             return Ok(false);
         }
-        let mut buffer = [0u8; 64 * 1024];
         for item in &self.files {
             if !runtime_file(&item.name) {
                 return Ok(false);
@@ -148,19 +147,23 @@ impl Receipt {
             if file.metadata().map_err(|e| e.to_string())?.len() != item.size {
                 return Ok(false);
             }
-            let mut crc = crc32fast::Hasher::new();
-            loop {
-                let count = file.read(&mut buffer).map_err(|e| e.to_string())?;
-                if count == 0 {
-                    break;
-                }
-                crc.update(&buffer[..count]);
-            }
-            if crc.finalize() != item.crc32 {
+            if file_crc32(&mut file).map_err(|e| e.to_string())? != item.crc32 {
                 return Ok(false);
             }
         }
         Ok(true)
+    }
+}
+
+pub(super) fn file_crc32(file: &mut File) -> io::Result<u32> {
+    let mut buffer = [0u8; 64 * 1024];
+    let mut crc = crc32fast::Hasher::new();
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            return Ok(crc.finalize());
+        }
+        crc.update(&buffer[..count]);
     }
 }
 
@@ -171,6 +174,32 @@ fn read_receipt(dir: &Path) -> Result<Option<Receipt>, String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("无法读取实例的 API 部署记录：{e}")),
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct CoreFingerprint {
+    pub(super) size: u64,
+    pub(super) crc32: u32,
+}
+
+pub(super) fn recorded_core_version(dir: &Path, core: CoreFingerprint) -> Option<String> {
+    let receipt = read_receipt(dir).ok()??;
+    (release::valid_version(&receipt.version)
+        && receipt
+            .files
+            .iter()
+            .any(|file| file.name == CORE && file.size == core.size && file.crc32 == core.crc32))
+    .then_some(receipt.version)
+}
+
+pub(super) fn package_core_fingerprint(path: &Path) -> Option<CoreFingerprint> {
+    // ZIP 目录已含文件大小和 CRC，无需解压安装包。
+    let mut zip = open_zip(path).ok()?;
+    let core = zip.by_name(CORE).ok()?;
+    Some(CoreFingerprint {
+        size: core.size(),
+        crc32: core.crc32(),
+    })
 }
 
 pub(super) fn already_current(dir: &Path, version: &str) -> Result<bool, String> {

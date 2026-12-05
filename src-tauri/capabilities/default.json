@@ -23,6 +23,9 @@
         },
         {
           "url": "https://*.curseforge.com/*"
+        },
+        {
+          "url": "https://ark-server-api.com/resources/*"
         }
       ]
     }

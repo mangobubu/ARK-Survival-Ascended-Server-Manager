@@ -1,7 +1,7 @@
 import type { ItemStackOption } from './types'
 
 // 数据来源：ARK Wiki Cargo 表 Items（https://ark.wiki.gg/wiki/Special:CargoTables/Items）
-// 生成过滤条件：Blueprint 非空且 stackSize > 1；ItemClassString 由 Blueprint 对象名转换为 *_C。
+// 除默认可堆叠的物品外，也收录常用的默认单件覆盖。ItemClassString 取自蓝图生成类名。
 // 用途：ASA Game.ini 的 ConfigOverrideItemMaxQuantity 单物品堆叠覆盖下拉选项。
 export const arkStackableItemOptions = [
   {
@@ -327,6 +327,12 @@ export const arkStackableItemOptions = [
     "classString": "PrimalItemConsumable_Egg_Amargasaurus_C",
     "category": "Eggs",
     "defaultStackSize": 100
+  },
+  {
+    "label": "Ambergris",
+    "classString": "PrimalItemResource_Ambergris_C",
+    "category": "Resources",
+    "defaultStackSize": 1
   },
   {
     "label": "Ammo Box",
@@ -927,6 +933,18 @@ export const arkStackableItemOptions = [
     "classString": "PrimalItemConsumable_Sugar_C",
     "category": "Resource",
     "defaultStackSize": 200
+  },
+  {
+    "label": "Cannon Ball",
+    "classString": "PrimalItemAmmo_CannonBall_C",
+    "category": "Ammunition",
+    "defaultStackSize": 1
+  },
+  {
+    "label": "Cannon Shell",
+    "classString": "PrimalItemAmmo_CannonShell_C",
+    "category": "Ammunition",
+    "defaultStackSize": 1
   },
   {
     "label": "Cantaloupe Coloring",
@@ -1709,6 +1727,12 @@ export const arkStackableItemOptions = [
     "defaultStackSize": 100
   },
   {
+    "label": "Fertilizer",
+    "classString": "PrimalItemConsumable_Fertilizer_Compost_C",
+    "category": "Farming",
+    "defaultStackSize": 1
+  },
+  {
     "label": "Fiber",
     "classString": "PrimalItemResource_Fibers_C",
     "category": "Resources",
@@ -1983,6 +2007,12 @@ export const arkStackableItemOptions = [
     "classString": "PrimalItemStructure_AdobeCeilingDoorGiant_C",
     "category": "Adobe",
     "defaultStackSize": 5
+  },
+  {
+    "label": "Giant Bee Honey",
+    "classString": "PrimalItemConsumable_Honey_C",
+    "category": "Consumables",
+    "defaultStackSize": 1
   },
   {
     "label": "Giant Metal Hatchframe",
@@ -3473,6 +3503,12 @@ export const arkStackableItemOptions = [
     "defaultStackSize": 100
   },
   {
+    "label": "Nameless Venom",
+    "classString": "PrimalItemConsumable_NamelessVenom_C",
+    "category": "Consumables",
+    "defaultStackSize": 1
+  },
+  {
     "label": "Narcoberry",
     "classString": "PrimalItemConsumable_Berry_Narcoberry_C",
     "category": "Plants",
@@ -3845,6 +3881,12 @@ export const arkStackableItemOptions = [
     "defaultStackSize": 5
   },
   {
+    "label": "Primal Crystal",
+    "classString": "PrimalItemResource_Crystal_IslesPrimal_C",
+    "category": "Resources",
+    "defaultStackSize": 1
+  },
+  {
     "label": "Prime Aberrant Sigil",
     "classString": "PrimalItemResource_LostColony_AberrantSigil_Prime_C",
     "category": "Items",
@@ -3951,6 +3993,24 @@ export const arkStackableItemOptions = [
     "classString": "PrimalItemConsumable_RawMeat_C",
     "category": "Meat",
     "defaultStackSize": 40
+  },
+  {
+    "label": "Raw Mutton",
+    "classString": "PrimalItemConsumable_RawMutton_C",
+    "category": "Meat",
+    "defaultStackSize": 1
+  },
+  {
+    "label": "Raw Prime Fish Meat",
+    "classString": "PrimalItemConsumable_RawPrimeMeat_Fish_C",
+    "category": "Meat",
+    "defaultStackSize": 1
+  },
+  {
+    "label": "Raw Prime Meat",
+    "classString": "PrimalItemConsumable_RawPrimeMeat_C",
+    "category": "Meat",
+    "defaultStackSize": 1
   },
   {
     "label": "Raw Salt",
@@ -4095,6 +4155,12 @@ export const arkStackableItemOptions = [
     "classString": "PrimalItemAmmo_RocketHomingMissile_C",
     "category": "Ammunition",
     "defaultStackSize": 100
+  },
+  {
+    "label": "Rocket Pod",
+    "classString": "PrimalItemAmmo_RocketPod_C",
+    "category": "Ammunition",
+    "defaultStackSize": 1
   },
   {
     "label": "Rocket Propelled Grenade",
@@ -6039,6 +6105,12 @@ export const arkStackableItemOptions = [
     "classString": "PrimalItemStructure_Wreath_C",
     "category": "Structures",
     "defaultStackSize": 100
+  },
+  {
+    "label": "Wyvern Milk",
+    "classString": "PrimalItemConsumable_WyvernMilk_C",
+    "category": "Consumables",
+    "defaultStackSize": 1
   },
   {
     "label": "Wyvern Talon",

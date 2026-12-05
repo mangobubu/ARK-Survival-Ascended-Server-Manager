@@ -1,14 +1,29 @@
-use std::{io, path::Path, process::ExitStatus};
+use std::{io, path::Path, process::ExitStatus, time::SystemTime};
 use tokio::process::Child;
 
 pub(crate) struct TrackedServerProcess {
     pub(crate) child: Child,
+    pub(crate) started_at: SystemTime,
     #[cfg(windows)]
     loader_game: Option<loader::GameProcess>,
 }
 
 impl TrackedServerProcess {
-    pub(crate) async fn attach(child: Child, game_behind_loader: Option<&Path>) -> Self {
+    #[cfg(windows)]
+    pub(crate) fn working_set_bytes(&self) -> Option<u64> {
+        use std::os::windows::io::AsRawHandle;
+        let handle = match &self.loader_game {
+            Some(game) => game.handle.as_ref()?.as_raw_handle(),
+            None => self.child.raw_handle()?,
+        };
+        super::windows_query::working_set_bytes(handle)
+    }
+
+    pub(crate) async fn attach(
+        child: Child,
+        game_behind_loader: Option<&Path>,
+        started_at: SystemTime,
+    ) -> Self {
         #[cfg(windows)]
         let mut child = child;
         #[cfg(windows)]
@@ -29,6 +44,7 @@ impl TrackedServerProcess {
         let _ = game_behind_loader;
         Self {
             child,
+            started_at,
             #[cfg(windows)]
             loader_game,
         }
@@ -56,34 +72,23 @@ impl TrackedServerProcess {
 
 #[cfg(windows)]
 mod loader {
-    use crate::{
-        asa_server_process::hide_asa_server_windows_after_spawn,
-        steamcmd_process::process_matches_executable,
+    use crate::asa_server_process::{
+        hide_asa_server_windows_after_spawn, windows_query::find_game_child,
     };
     use std::{
-        mem::size_of,
         os::windows::{
-            io::{AsRawHandle, FromRawHandle, OwnedHandle},
+            io::{AsRawHandle, OwnedHandle},
             process::ExitStatusExt,
         },
         path::{Path, PathBuf},
         process::ExitStatus,
     };
-    use windows_sys::Win32::{
-        Foundation::INVALID_HANDLE_VALUE,
-        System::{
-            Diagnostics::ToolHelp::{
-                CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-                TH32CS_SNAPPROCESS,
-            },
-            Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
-        },
-    };
+    use windows_sys::Win32::System::Threading::GetExitCodeProcess;
 
     pub(super) struct GameProcess {
         parent: u32,
         executable: PathBuf,
-        handle: Option<OwnedHandle>,
+        pub(super) handle: Option<OwnedHandle>,
     }
 
     impl GameProcess {
@@ -96,34 +101,11 @@ mod loader {
         }
 
         pub(super) fn observe(&mut self) -> bool {
-            if self.handle.is_some() {
-                return true;
-            }
-            unsafe {
-                let raw = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-                if raw == INVALID_HANDLE_VALUE {
-                    return false;
-                }
-                let snapshot = OwnedHandle::from_raw_handle(raw);
-                let mut entry = PROCESSENTRY32W {
-                    dwSize: size_of::<PROCESSENTRY32W>() as u32,
-                    ..Default::default()
-                };
-                let mut available = Process32FirstW(snapshot.as_raw_handle(), &mut entry);
-                while available != 0 {
-                    let pid = entry.th32ProcessID;
-                    if entry.th32ParentProcessID == self.parent
-                        && process_matches_executable(pid, &self.executable).unwrap_or(false)
-                    {
-                        let raw = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-                        if !raw.is_null() {
-                            self.handle = Some(OwnedHandle::from_raw_handle(raw));
-                            hide_asa_server_windows_after_spawn(pid);
-                        }
-                        break;
-                    }
-                    available = Process32NextW(snapshot.as_raw_handle(), &mut entry);
-                }
+            if self.handle.is_none()
+                && let Some((pid, game)) = find_game_child(self.parent, &self.executable)
+            {
+                self.handle = Some(game);
+                hide_asa_server_windows_after_spawn(pid);
             }
             self.handle.is_some()
         }
@@ -178,7 +160,7 @@ mod tests {
             .kill_on_drop(true)
             .spawn()
             .unwrap();
-        let mut process = TrackedServerProcess::attach(child, Some(&game)).await;
+        let mut process = TrackedServerProcess::attach(child, Some(&game), SystemTime::now()).await;
         let status = timeout(Duration::from_secs(10), async {
             loop {
                 if let Some(status) = process.try_wait().unwrap() {

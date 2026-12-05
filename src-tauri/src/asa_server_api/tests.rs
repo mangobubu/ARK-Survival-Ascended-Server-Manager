@@ -111,7 +111,217 @@ fn requires_installed_ascended_server() {
             .contains("请先通过")
     );
     let server = install_dir(root.path()).join("ArkAscendedServer.exe");
-    assert_eq!(launch_executable(&server), server);
+    assert_eq!(ApiInstallation::detect(&server).executable(&server), server);
+}
+
+#[test]
+fn manual_loaders_are_detected_before_deployment_and_on_list_refresh() {
+    use crate::{
+        app_state::tests::{test_instance, test_runtime},
+        instance_query_commands::list_instances_for_runtime,
+    };
+    let work = tempdir().unwrap();
+    let root = work.path().join("ASA");
+    let dir = install_dir(&root);
+    let server = dir.join("ArkAscendedServer.exe");
+    let runtime = test_runtime(work.path());
+    let mut instance = test_instance("test", ServerStatus::Error);
+    instance.install_path = root.to_string_lossy().into_owned();
+    instance.pid = None;
+    runtime.upsert_instance(instance).unwrap();
+    let listed = || {
+        let item = list_instances_for_runtime(&runtime).unwrap().remove(0);
+        (item.server_api_installed, item.server_api_version)
+    };
+    assert_eq!(listed(), (Some(false), None));
+    fs::create_dir(dir.join("ArkApi")).unwrap();
+    fs::write(dir.join(LOADER), b"loader").unwrap();
+    assert_eq!(
+        ApiInstallation::detect(&server),
+        ApiInstallation::Incomplete
+    );
+    assert_eq!(listed(), (Some(true), None));
+    fs::write(dir.join(CORE), b"manual core").unwrap();
+    assert!(!dir.join(RECEIPT).exists());
+    assert_eq!(listed(), (Some(true), None));
+    assert_eq!(
+        ApiInstallation::detect(&server).executable(&server),
+        dir.join(LOADER)
+    );
+
+    fs::write(dir.join("version.dll"), b"direct loader").unwrap();
+    fs::remove_file(dir.join(LOADER)).unwrap();
+    let logs = dir.join("logs");
+    fs::create_dir(&logs).unwrap();
+    fs::write(
+        logs.join("ArkApi_123_start.log"),
+        "12/05/26 16:38 [API][info] ARK:SA Api V2.03\nLoaded plugin V9.99",
+    )
+    .unwrap();
+    let api = ApiInstallation::detect(&server);
+    assert_eq!(api, ApiInstallation::VersionDll);
+    assert_eq!(api.executable(&server), server);
+    assert_eq!(listed(), (Some(true), Some("2.03".into())));
+    fs::remove_file(dir.join(CORE)).unwrap();
+    assert_eq!(listed(), (Some(false), None));
+    assert_eq!(
+        ApiInstallation::detect(&dir.join("ShooterGameServer.exe")),
+        ApiInstallation::Missing
+    );
+}
+
+#[test]
+fn refresh_matches_installed_core_to_its_receipt_or_cached_package() {
+    use crate::app_state::tests::{test_instance, test_runtime};
+    let work = tempdir().unwrap();
+    let root = work.path().join("ASA");
+    let dir = install_dir(&root);
+    let runtime = test_runtime(work.path());
+    let mut instance = test_instance("test", ServerStatus::Stopped);
+    instance.install_path = root.to_string_lossy().into_owned();
+    let version = || {
+        runtime
+            .with_instance_details(instance.clone())
+            .server_api_version
+    };
+    let cache = runtime.api_package_cache_dir();
+    fs::create_dir_all(&cache).unwrap();
+    let old = work.path().join("AsaApi_2.03.zip");
+    fs::write(&old, package(b"old core", None)).unwrap();
+    archive::install(&old, &dir, "2.03", &AtomicBool::new(false)).unwrap();
+    // 新版安装包即使已下载，也不能替代本实例的已安装版本。
+    let new = cache.join("AsaApi_2.11.zip");
+    fs::write(&new, package(b"new core", None)).unwrap();
+    assert_eq!(version().as_deref(), Some("2.03"));
+
+    // 手动替换相同大小的 DLL，旧部署记录随即失效。
+    let core = dir.join(CORE);
+    let previous = core.metadata().unwrap().modified().unwrap();
+    fs::write(&core, b"new core").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&core)
+        .unwrap()
+        .set_modified(previous + Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(version().as_deref(), Some("2.11"));
+    fs::remove_file(dir.join(RECEIPT)).unwrap();
+    assert_eq!(version().as_deref(), Some("2.11"));
+    let other = cache.join("AsaApi_2.12.zip");
+    fs::copy(&new, &other).unwrap();
+    assert_eq!(version(), None);
+    fs::write(&other, package(b"a different core", None)).unwrap();
+    assert_eq!(version().as_deref(), Some("2.11"));
+}
+
+#[test]
+fn manual_api_version_uses_the_header_of_a_current_api_log() {
+    let work = tempdir().unwrap();
+    let dir = install_dir(work.path());
+    fs::create_dir(dir.join("ArkApi")).unwrap();
+    fs::write(dir.join(CORE), b"manual").unwrap();
+    fs::write(dir.join(LOADER), b"loader").unwrap();
+    fs::write(dir.join(RECEIPT), b"invalid receipt").unwrap();
+    let logs = dir.join("logs");
+    fs::create_dir(&logs).unwrap();
+    let api_log = logs.join("ArkApi.log");
+    fs::write(&api_log, "[API][info] ARK:SA Api V1.16").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&api_log)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+        .unwrap();
+    fs::write(logs.join("plugin.log"), "ARK:SA Api V9.01").unwrap();
+    let versions = InstalledApiVersions::default();
+    let version = || {
+        versions.read(
+            &dir.join("ArkAscendedServer.exe"),
+            &work.path().join("empty-cache"),
+        )
+    };
+    assert_eq!(version(), None);
+    let current = logs.join("ArkApi_123_current.log");
+    fs::write(&current, "[API][info] Loaded plugin V8.88").unwrap();
+    assert_eq!(version(), None);
+    let banner = "12/05/26 16:38 [API][info] ARK:SA Api V2.03";
+    fs::write(
+        &current,
+        format!("{banner}\n{}", "loaded plugin V8.88\n".repeat(10_000)),
+    )
+    .unwrap();
+    assert_eq!(version().as_deref(), Some("2.03"));
+    assert_eq!(
+        crate::server_version::parse_asa_server_version(banner),
+        None
+    );
+    #[cfg(windows)]
+    {
+        let replaced = std::time::SystemTime::now() + Duration::from_secs(2);
+        let set_modified = |path: &Path, time| {
+            fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(time)
+                .unwrap();
+        };
+        set_modified(&dir.join(CORE), replaced);
+        set_modified(&current, replaced + Duration::from_secs(2));
+        assert_eq!(version(), None, "旧进程继续写日志不能改变已安装版本");
+    }
+}
+
+#[test]
+#[ignore = "需要用 ASA_TEST_INSTALL_DIRS 指定 ASA 实例，用 ASA_TEST_MANAGER_DIR 指定管理器数据目录"]
+fn reads_api_versions_from_existing_installations() {
+    use crate::app_state::tests::{test_instance, test_runtime};
+    let data = std::env::var_os("ASA_TEST_MANAGER_DIR").expect("需要管理器数据目录");
+    let runtime = test_runtime(Path::new(&data));
+    let roots = std::env::var_os("ASA_TEST_INSTALL_DIRS").expect("需要真实 ASA 实例目录");
+    for root in std::env::split_paths(&roots) {
+        let mut instance = test_instance("local", ServerStatus::Stopped);
+        instance.install_path = root.to_string_lossy().into_owned();
+        let details = runtime.with_instance_details(instance);
+        let version = details.server_api_version.expect("应能识别本地 API 版本");
+        println!(
+            "{}  游戏 {}  API v{version}",
+            root.display(),
+            details.server_version
+        );
+    }
+}
+
+#[test]
+fn api_update_admits_exited_error_instances_and_excludes_live_or_busy_instances() {
+    use crate::app_state::tests::{test_instance, test_runtime};
+    let work = tempdir().unwrap();
+    let runtime = test_runtime(work.path());
+    let mut instance = test_instance("test", ServerStatus::Error);
+    instance.pid = None;
+    runtime.upsert_instance(instance.clone()).unwrap();
+    let (_, guard) = runtime.begin_instance_update("test").unwrap();
+    assert!(runtime.begin_instance_update("test").is_err());
+    drop(guard);
+    assert!(runtime.begin_instance_update("test").is_ok());
+    #[cfg(windows)]
+    {
+        instance.pid = Some(std::process::id());
+        runtime.upsert_instance(instance.clone()).unwrap();
+        assert!(runtime.begin_instance_update("test").is_err());
+    }
+    instance.pid = None;
+    for status in [
+        ServerStatus::Starting,
+        ServerStatus::Running,
+        ServerStatus::Stopping,
+        ServerStatus::Updating,
+        ServerStatus::BackingUp,
+    ] {
+        instance.status = status;
+        runtime.upsert_instance(instance.clone()).unwrap();
+        assert!(runtime.begin_instance_update("test").is_err());
+    }
 }
 
 #[tokio::test]
@@ -127,7 +337,8 @@ async fn checks_latest_each_click_and_downloads_once_per_version_across_instance
     assert!(results.iter().any(|s| s.contains("官方下载")));
     assert_eq!(v1.downloads.load(Ordering::SeqCst), 1);
     assert_eq!(
-        launch_executable(&first.join("ArkAscendedServer.exe")),
+        ApiInstallation::detect(&first.join("ArkAscendedServer.exe"))
+            .executable(&first.join("ArkAscendedServer.exe")),
         first.join(LOADER)
     );
     fs::write(first.join("config.json"), b"user settings").unwrap();
@@ -213,7 +424,7 @@ async fn recognizes_manual_install_and_replaces_corrupt_cache() {
     assert_eq!(fs::read(dir.join(CORE)).unwrap(), b"manual");
     let server = dir.join("ArkAscendedServer.exe");
     fs::write(dir.join("version.dll"), b"direct loader").unwrap();
-    assert_eq!(launch_executable(&server), server);
+    assert_eq!(ApiInstallation::detect(&server).executable(&server), server);
 }
 
 #[tokio::test]

@@ -29,6 +29,11 @@ const WEB_COMMAND_POLICIES: &[WebCommandPolicy] = &[
         WebCommandRisk::Read,
     ),
     policy("list_instances", "读取实例列表", WebCommandRisk::Read),
+    policy(
+        "get_official_server_version",
+        "读取 ASA 官方服务端版本",
+        WebCommandRisk::Read,
+    ),
     policy("check_instance_port", "检查实例端口", WebCommandRisk::Read),
     policy(
         "read_server_directory_config",
@@ -41,6 +46,11 @@ const WEB_COMMAND_POLICIES: &[WebCommandPolicy] = &[
         WebCommandRisk::Read,
     ),
     policy("get_instance_config", "读取实例配置", WebCommandRisk::Read),
+    policy(
+        "list_host_network_interfaces",
+        "读取运行主机网卡地址",
+        WebCommandRisk::Read,
+    ),
     policy(
         "get_instance_mods",
         "读取实例 MOD 列表",
@@ -118,7 +128,10 @@ const WEB_COMMAND_POLICIES: &[WebCommandPolicy] = &[
         WebCommandRisk::High,
     ),
     policy("start_instance", "启动实例", WebCommandRisk::High),
-    policy("deploy_server_api", "部署 ASA Server API", WebCommandRisk::High),
+    policy("deploy_server_api", "部署或更新 ASA Server API", WebCommandRisk::High),
+    policy("list_api_plugin_catalog", "读取 ASA API 插件目录", WebCommandRisk::Read),
+    policy("list_installed_api_plugins", "读取实例已安装的 API 插件", WebCommandRisk::Read),
+    policy("manage_api_plugin", "管理实例的 ASA API 插件", WebCommandRisk::High),
     policy("stop_instance", "停止实例", WebCommandRisk::High),
     policy("restart_instance", "重启实例", WebCommandRisk::High),
     policy("clear_logs", "清空全部管理器日志", WebCommandRisk::High),
@@ -134,6 +147,8 @@ const WEB_COMMAND_POLICIES: &[WebCommandPolicy] = &[
     ),
     policy("save_settings", "保存全局设置", WebCommandRisk::High),
     policy("create_instance", "创建实例", WebCommandRisk::High),
+    policy("preview_profile_import", "预览旧管理器配置", WebCommandRisk::Read),
+    policy("import_profiles", "批量接管 ASA 服务端", WebCommandRisk::High),
     policy(
         "apply_instance_config",
         "应用配置并重启实例",

@@ -1,11 +1,11 @@
 use super::AppRuntime;
 use crate::{
-    app_logs::{MAX_LOG_LINES, push_log_line, push_update_status_logs},
+    app_logs::{MAX_LOG_LINES, push_instance_status_logs, push_log_line},
     models::{LogLine, LogSource, ServerLogKind},
 };
 
 impl AppRuntime {
-    pub(crate) fn add_update_status_logs(
+    pub(crate) fn add_instance_status_logs(
         &self,
         instance: &str,
         level: &str,
@@ -13,7 +13,7 @@ impl AppRuntime {
         detail: Option<&str>,
     ) -> Result<[LogLine; 2], String> {
         self.persist_change(|data| {
-            Ok(push_update_status_logs(
+            Ok(push_instance_status_logs(
                 data, instance, level, summary, detail,
             ))
         })

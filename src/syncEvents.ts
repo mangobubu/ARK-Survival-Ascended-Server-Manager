@@ -26,6 +26,7 @@ export const INSTANCES_CHANGED_EVENT = 'asa:instances-changed'
 
 export interface InstanceConfigChangedEvent {
   instanceId: string
+  sourceClientId?: string | null
   instance: ServerInstance
   config: Partial<ServerConfig>
   mods: ModItem[]

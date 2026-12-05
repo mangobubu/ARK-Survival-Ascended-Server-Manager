@@ -2,6 +2,7 @@ use crate::{
     app_state::AppRuntime,
     command_events::{publish_sync_event, publish_sync_event_best_effort},
     models::{LogSource, ServerLogKind},
+    server_player_events::PlayerServerEvent,
     sync_events::{LOG_LINE_EVENT, LOGS_CLEARED_EVENT},
 };
 use serde::Serialize;
@@ -45,7 +46,23 @@ pub(crate) fn emit_server_console_log(
     )
 }
 
-pub(crate) fn emit_update_status_logs(
+pub(crate) fn emit_player_event(
+    app: &AppHandle,
+    runtime: &AppRuntime,
+    instance_name: &str,
+    event: &PlayerServerEvent,
+) -> Result<(), String> {
+    emit_instance_status_logs(
+        app,
+        runtime,
+        instance_name,
+        event.level(),
+        &event.message(),
+        None,
+    )
+}
+
+pub(crate) fn emit_instance_status_logs(
     app: &AppHandle,
     runtime: &AppRuntime,
     instance_name: &str,
@@ -53,7 +70,7 @@ pub(crate) fn emit_update_status_logs(
     summary: &str,
     detail: Option<&str>,
 ) -> Result<(), String> {
-    let lines = runtime.add_update_status_logs(instance_name, level, summary, detail)?;
+    let lines = runtime.add_instance_status_logs(instance_name, level, summary, detail)?;
     for line in lines {
         publish_sync_event_best_effort(app, LOG_LINE_EVENT, line);
     }

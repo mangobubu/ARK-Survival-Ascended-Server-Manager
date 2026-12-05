@@ -384,7 +384,7 @@ export default function SettingsWindow({ onClose }: SettingsWindowProps = {}) {
               </div>
               <div className="settings-automation-grid">
                 <div className="settings-toggle-row">
-                  <div><strong>启动时检查更新</strong><span>管理器启动后检查服务端版本</span></div>
+                  <div><strong>启动时检查更新</strong><span>管理器启动时，依次更新已启用自动更新且本机版本与官方不一致或未识别的实例</span></div>
                   <Form.Item name="autoUpdateOnStart" valuePropName="checked"><Switch /></Form.Item>
                 </div>
                 <div className="settings-toggle-row">

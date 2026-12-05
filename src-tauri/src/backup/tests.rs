@@ -18,10 +18,13 @@ fn instance(root: &Path) -> ServerInstance {
         cluster_id: "Cluster".to_string(),
         description: String::new(),
         pid: None,
+        memory_usage_bytes: None,
         last_started_at: None,
         last_stopped_at: None,
         server_version: String::new(),
         version_state: "已安装".to_string(),
+        server_api_installed: None,
+        server_api_version: None,
         last_error: None,
         skip_auto_update_on_start_once: false,
     }

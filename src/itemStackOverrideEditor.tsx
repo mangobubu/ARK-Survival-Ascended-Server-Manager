@@ -1,111 +1,67 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { DeleteOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons'
-import { Button, Empty, Input, InputNumber, Modal, Select, Switch, Tag, Typography } from 'antd'
-import { arkStackableItemOptions } from './arkStackableItemOptions'
-import { arkStackableItemZhCategories, arkStackableItemZhLabels } from './arkStackableItemLocalizations'
+import { Button, Empty, Input, InputNumber, Select, Switch, Tag, Typography } from 'antd'
 import { normalizeSearchText } from './configPanelLayout'
-import type { GlobalSettings, ItemStackOption, ItemStackOverride } from './types'
+import type { GlobalSettings, ItemStackOverride } from './types'
 
 const { Paragraph } = Typography
 
 type AppLanguage = GlobalSettings['language']
 
-type ItemStackLanguageText = {
-  defaultStackInOption: (defaultStackSize: number) => string
-  defaultStackMeta: (defaultStackSize: number, category: string) => string
-  previewPlaceholder: string
-  unselectedItem: string
-}
-
-export const itemStackLanguageText: Record<AppLanguage, ItemStackLanguageText> = {
-  'zh-CN': {
-    defaultStackInOption: (defaultStackSize) => `默认 ${defaultStackSize}`,
-    defaultStackMeta: (defaultStackSize, category) => `默认堆叠 ${defaultStackSize} · ${category}`,
-    previewPlaceholder: '请选择物品后生成 ConfigOverrideItemMaxQuantity 预览',
-    unselectedItem: '未选择物品',
-  },
-  'en-US': {
-    defaultStackInOption: (defaultStackSize) => `Default ${defaultStackSize}`,
-    defaultStackMeta: (defaultStackSize, category) => `Default stack ${defaultStackSize} · ${category}`,
-    previewPlaceholder: 'Select an item to generate ConfigOverrideItemMaxQuantity preview',
-    unselectedItem: 'No item selected',
-  },
-}
-
-export function getItemStackItemLabel(item: ItemStackOption, language: AppLanguage) {
-  return language === 'zh-CN' ? item.zhLabel ?? arkStackableItemZhLabels[item.classString] ?? item.label : item.label
-}
-
-export function getItemStackItemCategory(item: ItemStackOption, language: AppLanguage) {
-  return language === 'zh-CN' ? item.zhCategory ?? arkStackableItemZhCategories[item.category] ?? item.category : item.category
-}
-
-function formatStackableItemOptionLabel(item: ItemStackOption, language: AppLanguage) {
-  const displayLabel = getItemStackItemLabel(item, language)
-  const defaultStackText = itemStackLanguageText[language].defaultStackInOption(item.defaultStackSize)
-  return language === 'zh-CN' ? `${displayLabel}（${defaultStackText}）` : `${displayLabel} (${defaultStackText})`
-}
-
-function buildItemStackOverridePreview(override: ItemStackOverride, language: AppLanguage) {
+function buildItemStackOverridePreview(override: ItemStackOverride, placeholder: string) {
   const itemClassString = override.itemClassString.trim()
-  if (!itemClassString) return itemStackLanguageText[language].previewPlaceholder
+  if (!itemClassString) return placeholder
 
   const maxItemQuantity = Math.max(1, Math.trunc(override.maxItemQuantity || 1))
   const ignoreMultiplier = override.ignoreMultiplier ? 'True' : 'False'
   return 'ConfigOverrideItemMaxQuantity=(ItemClassString="' + itemClassString + '",Quantity=(MaxItemQuantity=' + maxItemQuantity + ',bIgnoreMultiplier=' + ignoreMultiplier + '))'
 }
 
-interface ItemStackOverrideModalProps {
+interface ItemStackOverrideEditorProps {
+  catalog: typeof import('./itemStackCatalog')
   language: AppLanguage
-  open: boolean
   overrides: ItemStackOverride[]
   onChange: (next: ItemStackOverride[]) => void
-  onClose: () => void
 }
 
-export function ItemStackOverrideModal({
+export default function ItemStackOverrideEditor({
+  catalog,
   language,
-  open,
   overrides,
   onChange,
-  onClose,
-}: ItemStackOverrideModalProps) {
+}: ItemStackOverrideEditorProps) {
   const [search, setSearch] = useState('')
-  const itemStackText = itemStackLanguageText[language]
+  const { stackableItemsByClass, formatStackableItemOptionLabel, getItemStackItemLabel, getItemStackItemCategory } = catalog
+  const itemStackText = catalog.itemStackLanguageText[language]
 
-  useEffect(() => {
-    if (open) setSearch('')
-  }, [open])
-
-  const stackableItemSelectOptions = useMemo(() => arkStackableItemOptions.map((item) => ({
-    baseLabel: formatStackableItemOptionLabel(item, language),
-    value: item.classString,
-    searchText: [
-      getItemStackItemLabel(item, language),
-      item.label,
-      item.classString,
-      getItemStackItemCategory(item, language),
-      item.category,
-    ].join(' '),
-  })), [language])
+  const [openRow, setOpenRow] = useState<number | null>(null)
 
   const usedItemStackClassStrings = useMemo(() => new Set(
     overrides.map((override) => override.itemClassString.trim()).filter(Boolean)
   ), [overrides])
 
-  const getStackableItemSelectOptions = (currentClassString: string) => stackableItemSelectOptions.map((option) => {
-    const existsInOtherOverride = option.value !== currentClassString && usedItemStackClassStrings.has(option.value)
-    return {
-      ...option,
-      label: existsInOtherOverride ? (
-        <span className="item-stack-select-option item-stack-select-option--exists">
-          <span>{option.baseLabel}</span>
-          <Tag color="warning">已存在</Tag>
-        </span>
-      ) : option.baseLabel,
-      disabled: existsInOtherOverride,
-    }
-  })
+  const currentClassString = openRow === null ? undefined : overrides[openRow]?.itemClassString
+  const dropdownOptions = useMemo(() => {
+    if (currentClassString === undefined) return []
+    return Array.from(stackableItemsByClass.values(), item => {
+      const label = formatStackableItemOptionLabel(item, language)
+      const existsInOtherOverride = item.classString !== currentClassString && usedItemStackClassStrings.has(item.classString)
+      return {
+        value: item.classString,
+        searchText: [
+          getItemStackItemLabel(item, language), item.label, item.classString,
+          getItemStackItemCategory(item, language), item.category,
+        ].join(' '),
+        label: existsInOtherOverride ? (
+          <span className="item-stack-select-option item-stack-select-option--exists">
+            <span>{label}</span>
+            <Tag color="warning">已存在</Tag>
+          </span>
+        ) : label,
+        disabled: existsInOtherOverride,
+      }
+    })
+  }, [currentClassString, formatStackableItemOptionLabel, getItemStackItemCategory, getItemStackItemLabel, language, stackableItemsByClass, usedItemStackClassStrings])
 
   const updateOverrides = (next: ItemStackOverride[]) => {
     onChange(next)
@@ -131,7 +87,7 @@ export function ItemStackOverrideModal({
   const selectOverrideItem = (index: number, classString: string) => {
     if (overrides.some((item, itemIndex) => itemIndex !== index && item.itemClassString === classString)) return
 
-    const selectedItem = arkStackableItemOptions.find((item) => item.classString === classString)
+    const selectedItem = stackableItemsByClass.get(classString)
     updateOverride(index, {
       itemClassString: classString,
       maxItemQuantity: selectedItem?.defaultStackSize ?? overrides[index]?.maxItemQuantity ?? 100,
@@ -140,10 +96,10 @@ export function ItemStackOverrideModal({
 
   const normalizedSearch = normalizeSearchText(search)
   const rows = overrides.map((override, index) => {
-    const selectedItem = arkStackableItemOptions.find((item) => item.classString === override.itemClassString)
+    const selectedItem = stackableItemsByClass.get(override.itemClassString)
     const selectedItemLabel = selectedItem ? getItemStackItemLabel(selectedItem, language) : itemStackText.unselectedItem
     const selectedItemCategory = selectedItem ? getItemStackItemCategory(selectedItem, language) : ''
-    const preview = buildItemStackOverridePreview(override, language)
+    const preview = buildItemStackOverridePreview(override, itemStackText.previewPlaceholder)
     const searchText = normalizeSearchText([
       selectedItemLabel,
       selectedItem?.label,
@@ -165,18 +121,7 @@ export function ItemStackOverrideModal({
   }).filter((row) => !row.hidden)
 
   return (
-    <Modal
-      title="物品单独叠加覆盖"
-      open={open}
-      onCancel={onClose}
-      width={1120}
-      centered
-      maskClosable={false}
-      className="item-stack-modal"
-      footer={[
-        <Button key="close" type="primary" onClick={onClose}>完成</Button>,
-      ]}
-    >
+    <>
       <div className="item-stack-modal__intro">
         <Paragraph type="secondary">
           修改会实时写入当前实例配置；每次打开都会同步展示已有覆盖，保存配置后写入 Game.ini 的 ConfigOverrideItemMaxQuantity。
@@ -230,14 +175,18 @@ export function ItemStackOverrideModal({
               {rows.map((row) => (
                 <tr key={row.index}>
                   <td className="item-stack-editor-table__item">
-                    <Select
+                    <Select<string>
                       showSearch
                       className="item-stack-select"
                       value={row.override.itemClassString || undefined}
                       placeholder="搜索物品名称、分类或 ItemClassString"
-                      options={getStackableItemSelectOptions(row.override.itemClassString)}
+                      onOpenChange={open => setOpenRow(current => open ? row.index : (current === row.index ? null : current))}
+                      options={openRow === row.index ? dropdownOptions : row.selectedItem ? [{
+                        value: row.selectedItem.classString,
+                        label: formatStackableItemOptionLabel(row.selectedItem, language),
+                      }] : []}
                       optionFilterProp="searchText"
-                      popupMatchSelectWidth={false}
+                      popupMatchSelectWidth={440}
                       onChange={(value) => selectOverrideItem(row.index, value)}
                     />
                     {row.selectedItem && (
@@ -276,6 +225,6 @@ export function ItemStackOverrideModal({
           </table>
         </div>
       )}
-    </Modal>
+    </>
   )
 }

@@ -3,8 +3,8 @@ use crate::{
     command_events::{emit_progress, emit_status},
     instance_config_commands,
     models::{JobProgress, ServerInstance, ServerStatus},
-    server_log_events::{emit_server_console_log, emit_update_status_logs},
-    server_version::{read_installed_server_version, with_current_server_version},
+    server_log_events::{emit_instance_status_logs, emit_server_console_log},
+    server_version::read_installed_server_version,
     steamcmd_update_runner::{UPDATE_CANCELLED_MESSAGE, run_steamcmd_update_with_retry},
 };
 use std::{
@@ -18,52 +18,59 @@ use tauri::{AppHandle, ipc::Channel};
 
 const UPDATE_COMPLETED_MESSAGE: &str = "服务端安装/更新完成";
 
+mod startup;
+pub(crate) use startup::check_updates_on_start;
+#[cfg(test)]
+mod tests;
+
 pub(crate) async fn install_or_update_instance_inner(
     app: AppHandle,
     runtime: AppRuntime,
     instance_id: String,
     progress: Channel<JobProgress>,
 ) -> Result<ServerInstance, String> {
-    let instance = runtime.get_instance(&instance_id)?;
-    if instance.status != ServerStatus::Stopped {
-        return Err(format!(
-            "{} 当前状态不是已停止，请先停止实例再安装/更新",
-            instance.name
-        ));
-    }
-    let update_operation = runtime.begin_update(&instance.id)?;
-    let instance = runtime.get_instance(&instance_id)?;
-    if instance.status != ServerStatus::Stopped {
-        return Err(format!(
-            "{} 的状态已发生变化，已取消安装/更新",
-            instance.name
-        ));
-    }
-
-    emit_update_status_logs(
+    let (instance, operation) = runtime.begin_instance_update(&instance_id)?;
+    install_instance_files(
         &app,
         &runtime,
+        &instance,
+        &progress,
+        operation.cancel_token(),
+    )
+    .await
+}
+
+async fn install_instance_files(
+    app: &AppHandle,
+    runtime: &AppRuntime,
+    instance: &ServerInstance,
+    progress: &Channel<JobProgress>,
+    cancel: Arc<AtomicBool>,
+) -> Result<ServerInstance, String> {
+    emit_instance_status_logs(
+        app,
+        runtime,
         &instance.name,
         "info",
         "开始安装/更新服务端文件",
         None,
     )?;
-    let result = run_install_update(
-        &app,
-        &runtime,
-        &instance,
-        &progress,
-        update_operation.cancel_token(),
-    )
-    .await;
+    let result = run_install_update(app, runtime, instance, progress, cancel).await;
     match &result {
-        Ok(updated) => emit_update_status_logs(
-            &app,
-            &runtime,
+        Ok(updated) => emit_instance_status_logs(
+            app,
+            runtime,
             &updated.name,
             "success",
             UPDATE_COMPLETED_MESSAGE,
-            None,
+            Some(&format!(
+                "本机服务端版本：{}",
+                if updated.server_version.is_empty() {
+                    "未识别"
+                } else {
+                    &updated.server_version
+                }
+            )),
         )?,
         Err(error) => {
             let (status, level, summary, detail) = if error == UPDATE_CANCELLED_MESSAGE {
@@ -83,11 +90,11 @@ pub(crate) async fn install_or_update_instance_inner(
             };
             let status_result =
                 runtime.update_instance_status(&instance.id, status, detail.map(str::to_owned));
-            emit_update_status_logs(&app, &runtime, &instance.name, level, summary, detail)?;
+            emit_instance_status_logs(app, runtime, &instance.name, level, summary, detail)?;
             status_result?;
         }
     }
-    let _ = emit_status(&app, &runtime, &instance.id);
+    let _ = emit_status(app, runtime, &instance.id);
     result
 }
 
@@ -132,19 +139,16 @@ async fn run_install_update(
         return Err(UPDATE_CANCELLED_MESSAGE.to_string());
     }
 
-    let mut updated = instance_config_commands::save_config_for_runtime(
+    let updated = instance_config_commands::save_config_for_runtime(
         app,
         runtime,
         &instance.id,
         runtime.get_config(&instance.id)?,
         runtime.get_mods(&instance.id)?,
+        None,
         emit_server_console_log,
     )?;
-    updated.server_version = read_installed_server_version(install_path).unwrap_or_default();
-    updated.version_state = "已安装/已更新".to_string();
-    updated.status = ServerStatus::Stopped;
-    updated.last_error = None;
-    let updated = runtime.upsert_instance(updated)?;
+    let updated = record_updated_version(runtime, updated)?;
     let _ = emit_progress(
         app,
         progress,
@@ -154,5 +158,18 @@ async fn run_install_update(
         UPDATE_COMPLETED_MESSAGE,
         Some(detail),
     );
-    Ok(with_current_server_version(updated))
+    Ok(runtime.with_instance_details(updated))
+}
+
+fn record_updated_version(
+    runtime: &AppRuntime,
+    mut instance: ServerInstance,
+) -> Result<ServerInstance, String> {
+    instance.server_version =
+        read_installed_server_version(Path::new(&instance.install_path)).unwrap_or_default();
+    instance.version_state = "已安装/已更新".to_string();
+    instance.status = ServerStatus::Stopped;
+    instance.pid = None;
+    instance.last_error = None;
+    runtime.upsert_instance(instance)
 }

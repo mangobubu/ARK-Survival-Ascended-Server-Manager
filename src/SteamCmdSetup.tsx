@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   CheckCircleOutlined,
   CloudDownloadOutlined,
@@ -8,6 +8,7 @@ import {
 import { open } from '@tauri-apps/plugin-dialog'
 import { Alert, Button, Modal, Progress, Space, Spin, Typography, message } from 'antd'
 import { checkSteamCmd, installSteamCmd } from './backendApi'
+import LogCopyButton from './LogCopyButton'
 import { saveGlobalSettings } from './globalSettings'
 import { isTauriRuntime } from './runtime'
 import type {
@@ -196,6 +197,7 @@ export default function SteamCmdSetup({ settings, onSettingsChange, settingsRead
   const percent = progress.totalBytes && progress.totalBytes > 0
     ? Math.min(100, Math.round(progress.downloadedBytes / progress.totalBytes * 100))
     : null
+  const logText = useMemo(() => logLines.join('\n'), [logLines])
 
   const modalFooter = installing ? null : installError ? (
     <Space wrap>
@@ -274,6 +276,7 @@ export default function SteamCmdSetup({ settings, onSettingsChange, settingsRead
         {((installing && progress.phase === 'initializing') || ((installing || installError) && logLines.length > 0)) && (
           <section className="steamcmd-install-log">
             <Text strong>SteamCMD 实时日志</Text>
+            <LogCopyButton logName="SteamCMD 实时日志" disabled={logLines.length === 0} getText={() => logText} />
             <pre
               ref={logRef}
               className="steamcmd-log-output"
@@ -283,7 +286,7 @@ export default function SteamCmdSetup({ settings, onSettingsChange, settingsRead
               onScroll={({ currentTarget: log }) => {
                 followLog.current = log.scrollHeight - log.scrollTop - log.clientHeight < 8
               }}
-            >{logLines.length ? logLines.join('\n') : '等待 SteamCMD 输出…'}</pre>
+            >{logLines.length ? logText : '等待 SteamCMD 输出…'}</pre>
           </section>
         )}
       </Modal>

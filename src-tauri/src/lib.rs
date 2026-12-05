@@ -27,6 +27,7 @@ mod commands;
 mod commands_web;
 mod curseforge;
 mod host_directory_browser;
+mod host_network;
 mod import_export;
 mod instance_config_commands;
 mod instance_config_import;
@@ -40,6 +41,7 @@ mod instance_query_commands;
 mod instance_runtime_config;
 mod models;
 mod path_security;
+mod profile_import;
 mod rcon;
 mod rcon_players;
 mod reverse_proxy;
@@ -137,6 +139,12 @@ pub fn run() {
                     &format!("应用启动时未能启用域名反向代理：{error}"),
                 );
             }
+            if initial_settings.auto_update_on_start {
+                tauri::async_runtime::spawn(commands::check_updates_on_start(
+                    app.handle().clone(),
+                    runtime,
+                ));
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -151,11 +159,13 @@ pub fn run() {
             settings_commands::get_web_acme_certificate_status,
             settings_commands::unban_web_security_ip,
             instance_query_commands::list_instances,
+            server_version::official::get_official_server_version,
             instance_query_commands::clear_startup_auto_update_skip_flags,
             instance_query_commands::check_instance_port,
             commands::create_instance,
             instance_data_commands::read_server_directory_config,
             instance_data_commands::list_host_directories,
+            host_network::list_host_network_interfaces,
             instance_config_commands::get_instance_config,
             instance_config_commands::get_instance_mods,
             instance_config_commands::save_instance_config,
@@ -165,6 +175,9 @@ pub fn run() {
             curseforge::search_curseforge_mods,
             commands::install_or_update_instance,
             asa_server_api::deploy_server_api,
+            asa_server_api::plugins::list_api_plugin_catalog,
+            asa_server_api::plugins::list_installed_api_plugins,
+            asa_server_api::plugins::manage_api_plugin,
             commands::start_instance,
             commands::stop_instance,
             commands::restart_instance,
@@ -179,6 +192,8 @@ pub fn run() {
             instance_data_commands::export_instance_config,
             instance_data_commands::export_cluster,
             instance_data_commands::import_instance_config,
+            profile_import::preview_profile_import,
+            profile_import::import_profiles,
             commands::delete_instance,
             commands::open_instance_directory,
             commands::open_directory_path,

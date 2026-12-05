@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, startTransition, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ApartmentOutlined,
   ArrowDownOutlined,
@@ -18,7 +18,7 @@ import {
   SettingOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons'
-import type { MouseEvent } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import {
   Alert,
   Avatar,
@@ -42,12 +42,13 @@ import {
 } from 'antd'
 import { activeEventOptions, getInstanceMapDisplay, getActiveModIds, serverMapsByCode } from './data'
 import { renderIniFieldGroups } from './iniFieldControls'
+import ItemStackOverrideEditor from './itemStackOverrideEditor'
 import DirectoryReload from './DirectoryReload'
 import ClusterDirectoryInput from './ClusterDirectoryInput'
 import ManualModDialog from './ManualModDialog'
 import { searchCurseForgeMods } from './backendApi'
-import { arkStackableItemOptions } from './arkStackableItemOptions'
 import { openExternalLink } from './externalLinks'
+import { hasLaunchFlag, launchArgumentTokens, setPlayerStorageFlag, transferBackupFlag, useStoreFlag } from './playerStorageArgs'
 import {
   AccordionGroup,
   Field,
@@ -57,11 +58,6 @@ import {
   hasRenderableNode,
   normalizeSearchText,
 } from './configPanelLayout'
-import {
-  ItemStackOverrideModal,
-  getItemStackItemLabel,
-  itemStackLanguageText,
-} from './itemStackOverrideEditor'
 import type {
   CurseForgeModSearchResult,
   CurseForgeModSummary,
@@ -72,6 +68,8 @@ import type {
 } from './types'
 
 const { Text, Paragraph } = Typography
+const downloadCountFormat = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 })
+const modDateFormat = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
 
 type AppLanguage = GlobalSettings['language']
 
@@ -79,13 +77,53 @@ const CURSEFORGE_PAGE_SIZE = 20
 const EMPTY_CURSEFORGE_RESULT: CurseForgeModSearchResult = { items: [], totalCount: 0 }
 
 function formatDownloadCount(value: number) {
-  return new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 }).format(value)
+  return downloadCountFormat.format(value)
 }
 
 function formatModDate(value: string) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return '未知时间'
-  return new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(date)
+  return modDateFormat.format(date)
+}
+
+interface ConfigTab {
+  key: string
+  label: string
+  disabled?: boolean
+  render: () => ReactNode
+}
+
+// 保留已访问页的展开分组和滚动位置。隐藏期间的草稿变更在切回该页时显示。
+const ConfigTabBody = memo(function ConfigTabBody({ render }: { active: boolean; render: ConfigTab['render'] }) {
+  return render()
+}, (prev, next) => !next.active || prev.render === next.render)
+
+function ConfigTabs({ tabs }: { tabs: ConfigTab[] }) {
+  const [activeTab, setActiveTab] = useState('basic')
+  const activeKey = tabs.some(tab => tab.key === activeTab) ? activeTab : tabs[0].key
+  const items = tabs.map(({ render, ...tab }) => ({
+    ...tab,
+    children: <ConfigTabBody active={tab.key === activeKey} render={render} />,
+  }))
+  return <Tabs activeKey={activeKey} onChange={setActiveTab} items={items} />
+}
+
+function ConfigSearchInput({ onSearch }: { onSearch: (value: string) => void }) {
+  const [value, setValue] = useState('')
+  return (
+    <Input
+      allowClear
+      aria-label="搜索配置项"
+      placeholder="搜索配置项、分组或 INI 参数"
+      prefix={<SearchOutlined />}
+      value={value}
+      onChange={event => {
+        const next = event.target.value
+        setValue(next)
+        startTransition(() => onSearch(next))
+      }}
+    />
+  )
 }
 
 interface ConfigPanelProps {
@@ -108,7 +146,7 @@ interface ConfigPanelProps {
   actionsDisabled?: boolean
 }
 
-export default function ConfigPanel({ instance, config, mods, dirty, baseline, savedMods, onAdopt, language, curseforgeApiKeyConfigured, onConfigChange, onModsChange, onSave, onApply, onCheckModUpdates, checkingMods = false, configOperation = null, actionsDisabled = false }: ConfigPanelProps) {
+export default memo(function ConfigPanel({ instance, config, mods, dirty, baseline, savedMods, onAdopt, language, curseforgeApiKeyConfigured, onConfigChange, onModsChange, onSave, onApply, onCheckModUpdates, checkingMods = false, configOperation = null, actionsDisabled = false }: ConfigPanelProps) {
   const [messageApi, contextHolder] = message.useMessage()
   const [modDialog, setModDialog] = useState<'manual' | 'catalog' | null>(null)
   const [itemStackModalOpen, setItemStackModalOpen] = useState(false)
@@ -120,17 +158,33 @@ export default function ConfigPanel({ instance, config, mods, dirty, baseline, s
   const [modCatalogReload, setModCatalogReload] = useState(0)
   const [selectedCatalogMods, setSelectedCatalogMods] = useState<CurseForgeModSummary[]>([])
   const modRequestSequence = useRef(0)
-  const [activeTab, setActiveTab] = useState('basic')
   const [configSearch, setConfigSearch] = useState('')
   const set = onConfigChange
-  const fields = renderIniFieldGroups(config, onConfigChange, instance)
+  const { map, mapCode } = instance
+  const fields = useMemo(() => renderIniFieldGroups(config, onConfigChange, { map, mapCode }), [config, onConfigChange, map, mapCode])
   const mapName = getInstanceMapDisplay(instance, language).name
   const isAberration = instance.mapCode === 'Aberration_WP'
   const isLostColony = instance.mapCode === 'LostColony_WP'
   const normalizedConfigSearch = normalizeSearchText(configSearch)
   const configSearchActive = normalizedConfigSearch.length > 0
   const itemStackOverrides = config.itemStackOverrides ?? []
-  const itemStackText = itemStackLanguageText[language]
+  const hasItemOverrides = itemStackOverrides.length > 0
+  const [itemCatalog, setItemCatalog] = useState<typeof import('./itemStackCatalog')>()
+  useEffect(() => {
+    if (itemCatalog || (!hasItemOverrides && !itemStackModalOpen)) return
+    let active = true
+    void import('./itemStackCatalog').then(catalog => {
+      if (active) setItemCatalog(catalog)
+    }).catch(error => {
+      if (!active) return
+      if (itemStackModalOpen) {
+        setItemStackModalOpen(false)
+        messageApi.error('物品目录加载失败，请重新打开物品覆盖')
+      }
+      console.error('加载物品目录失败', error)
+    })
+    return () => { active = false }
+  }, [hasItemOverrides, itemCatalog, itemStackModalOpen, messageApi])
   const existingModIds = useMemo(() => new Set(mods.map((mod) => mod.id)), [mods])
   const selectedCatalogModIds = useMemo(
     () => new Set(selectedCatalogMods.map((mod) => mod.id)),
@@ -238,7 +292,7 @@ export default function ConfigPanel({ instance, config, mods, dirty, baseline, s
   }
 
 
-  const basicTab = (
+  const renderBasicTab = () => (
     <AccordionGroup forceExpand={configSearchActive}>
       <SectionCard title="网络与远程管理" icon={<ApartmentOutlined />}>
         {fields['网络与远程管理']}
@@ -247,9 +301,9 @@ export default function ConfigPanel({ instance, config, mods, dirty, baseline, s
           <Field label="游戏端口" tip="[SessionSettings] Port"><NumberField value={config.gamePort} min={1024} max={65535} onChange={(v) => set('gamePort', v)} /></Field>
           <Field label="RCON 端口"><NumberField value={config.rconPort} min={1024} max={65535} onChange={(v) => set('rconPort', v)} /></Field>
         </div>
-        <Field label="RCON 远程控制" tip="管理器需要通过 RCON 判断启动完成并执行保存、停止命令"><Switch checked disabled /></Field>
+        <Field label="RCON 远程控制" tip="管理器通过 RCON 查询在线玩家、保存世界和停止服务端"><Switch checked disabled /></Field>
         <Field label="加入服务器密码" tip="ServerPassword，玩家加入时需要输入的密码"><Input.Password value={config.serverPassword} onChange={(e) => set('serverPassword', e.target.value)} placeholder="留空表示无密码" /></Field>
-        <Field label="管理员密码" tip="必填，用于 RCON 状态探测与安全停服"><Input.Password value={config.adminPassword} status={config.adminPassword.trim() ? undefined : 'error'} onChange={(e) => set('adminPassword', e.target.value)} placeholder="必填" /></Field>
+        <Field label="管理员密码" tip="必填，管理器使用此密码进行 RCON 身份验证"><Input.Password value={config.adminPassword} status={config.adminPassword.trim() ? undefined : 'error'} onChange={(e) => set('adminPassword', e.target.value)} placeholder="必填" /></Field>
         <Field label="观察者密码"><Input.Password value={config.spectatorPassword} onChange={(e) => set('spectatorPassword', e.target.value)} placeholder="留空表示不启用" /></Field>
         <Field label="集群 ID" tip="-clusterid" wide><Input aria-label="集群 ID" value={config.clusterId} onChange={(e) => set('clusterId', e.target.value)} /></Field>
         <Field label="集群共享目录" tip="-ClusterDirOverride 指向同一集群所有实例共用的目录" wide>
@@ -349,8 +403,9 @@ export default function ConfigPanel({ instance, config, mods, dirty, baseline, s
         ) : (
           <div className="item-stack-summary">
             {itemStackOverrides.slice(0, 5).map((override, index) => {
-              const selectedItem = arkStackableItemOptions.find((item) => item.classString === override.itemClassString)
-              const selectedItemLabel = selectedItem ? getItemStackItemLabel(selectedItem, language) : (override.itemClassString || itemStackText.unselectedItem)
+              const selectedItem = itemCatalog?.stackableItemsByClass.get(override.itemClassString)
+              const selectedItemLabel = selectedItem && itemCatalog ? itemCatalog.getItemStackItemLabel(selectedItem, language)
+                : override.itemClassString || itemCatalog?.itemStackLanguageText[language].unselectedItem || '…'
 
               return (
                 <Tag key={(override.itemClassString || 'empty') + '-' + index} color={override.itemClassString ? 'cyan' : 'default'}>
@@ -368,7 +423,7 @@ export default function ConfigPanel({ instance, config, mods, dirty, baseline, s
         <Field label="每日重启时间"><Input type="time" value={config.restartTime} onChange={(e) => set('restartTime', e.target.value)} /></Field>
         <Field label="定时保存间隔"><NumberField value={config.saveInterval} min={5} max={120} onChange={(v) => set('saveInterval', v)} addonAfter="分钟" /></Field>
         <Field label="备份保留天数"><NumberField value={config.backupRetention} min={1} max={90} onChange={(v) => set('backupRetention', v)} addonAfter="天" /></Field>
-        <Field label="启动前更新服务端"><Switch checked={config.autoUpdateServer} onChange={(v) => set('autoUpdateServer', v)} /></Field>
+        <Field label="管理器启动时更新服务端"><Switch checked={config.autoUpdateServer} onChange={(v) => set('autoUpdateServer', v)} /></Field>
         <Field label="启动前更新 MOD"><Switch checked={config.autoUpdateMods} onChange={(v) => set('autoUpdateMods', v)} /></Field>
         <Field label="崩溃后自动重启"><Switch checked={config.restartOnCrash} onChange={(v) => set('restartOnCrash', v)} /></Field>
         <Field label="停止前强制保存"><Switch checked={config.saveOnStop} onChange={(v) => set('saveOnStop', v)} /></Field>
@@ -377,7 +432,7 @@ export default function ConfigPanel({ instance, config, mods, dirty, baseline, s
     </AccordionGroup>
   )
 
-  const advancedTab = (
+  const renderAdvancedTab = () => (
     <AccordionGroup forceExpand={configSearchActive}>
       <SectionCard title="世界节奏与生态" icon={<CloudSyncOutlined />} note="GameUserSettings.ini">
         <div className="field-pair">
@@ -628,7 +683,12 @@ export default function ConfigPanel({ instance, config, mods, dirty, baseline, s
     config.customLaunchArgs,
   ].filter(Boolean).join(' '), [config])
 
-  const performanceTab = (
+  const customArgTokens = useMemo(() => launchArgumentTokens(config.customLaunchArgs), [config.customLaunchArgs])
+  const useStore = hasLaunchFlag(customArgTokens, useStoreFlag)
+  const setStorageFlag = (flag: string, enabled: boolean) =>
+    set('customLaunchArgs', setPlayerStorageFlag(customArgTokens, flag, enabled))
+
+  const renderPerformanceTab = () => (
     <AccordionGroup forceExpand={configSearchActive}>
       <SectionCard title="进程资源调度" icon={<ThunderboltOutlined />} note="管理器级设置">
         <Field label="进程优先级"><Select value={config.processPriority} onChange={(v) => set('processPriority', v)} options={[{ label: '正常', value: 'normal' }, { label: '高于正常', value: 'aboveNormal' }, { label: '高', value: 'high' }]} /></Field>
@@ -650,6 +710,12 @@ export default function ConfigPanel({ instance, config, mods, dirty, baseline, s
       </SectionCard>
 
       <SectionCard title="存档与世界内存" icon={<HistoryOutlined />} note="稳定性优先">
+        <Field label="新保存方式（人物随地图保存）" tip="-usestore 从地图 .ark 读取并保存人物。接管旧服时请沿用原存储方式，修改后重启实例生效。">
+          <Switch aria-label="新保存方式（人物随地图保存）" checked={useStore} onChange={v => setStorageFlag(useStoreFlag, v)} />
+        </Field>
+        <Field label="跨服传送时备份人物" tip="-BackupTransferPlayerDatas 在使用新保存方式时，额外保存传送人物的备份。">
+          <Switch aria-label="跨服传送时备份人物" disabled={!useStore} checked={useStore && hasLaunchFlag(customArgTokens, transferBackupFlag)} onChange={v => setStorageFlag(transferBackupFlag, v)} />
+        </Field>
         <Field label="保存间隔"><NumberField value={config.saveInterval} min={5} max={120} onChange={(v) => set('saveInterval', v)} addonAfter="分钟" /></Field>
         <Field label="压缩历史备份"><Switch checked={config.compressBackups} onChange={(v) => set('compressBackups', v)} /></Field>
         <Field label="重启前生成快照"><Switch checked={config.snapshotBeforeRestart} onChange={(v) => set('snapshotBeforeRestart', v)} /></Field>
@@ -685,10 +751,11 @@ export default function ConfigPanel({ instance, config, mods, dirty, baseline, s
       </SectionCard>
 
       <SectionCard title="启动参数预览" icon={<CodeOutlined />} note="实时生成">
+        <Field label="自定义存档目录名" tip="AltSaveDirectoryName，留空使用默认存档位置"><Input value={config.altSaveDirectoryName ?? ''} onChange={(e) => set('altSaveDirectoryName', e.target.value)} /></Field>
         <Field label="额外启动参数" wide><Input.TextArea rows={3} value={config.customLaunchArgs} onChange={(e) => set('customLaunchArgs', e.target.value)} /></Field>
         <div className="code-preview">
           <span>ArkAscendedServer.exe {instance.mapCode}</span>
-          <span>?listen?SessionName={encodeURIComponent(config.sessionName)}?RCONPort={config.rconPort}</span>
+          <span>?listen?SessionName={encodeURIComponent(config.sessionName)}?RCONPort={config.rconPort}{config.altSaveDirectoryName && `?AltSaveDirectoryName=${encodeURIComponent(config.altSaveDirectoryName)}`}</span>
           <span>{launchArgs}</span>
         </div>
         <Alert type="warning" showIcon title="性能参数没有通用最优值。禁用冬眠等选项可能显著提高资源占用。" />
@@ -708,7 +775,7 @@ export default function ConfigPanel({ instance, config, mods, dirty, baseline, s
     </AccordionGroup>
   )
 
-  const modsTab = (
+  const renderModsTab = () => (
     <AccordionGroup className="mod-layout" forceExpand={configSearchActive}>
       <SectionCard title="MOD 加载列表" icon={<BugOutlined />} note={`已启用 ${mods.filter((m) => m.enabled).length} / ${mods.length}`}>
         <div className="mod-toolbar">
@@ -755,7 +822,7 @@ export default function ConfigPanel({ instance, config, mods, dirty, baseline, s
     </AccordionGroup>
   )
 
-  const logsTab = (
+  const renderLogsTab = () => (
     <AccordionGroup className="log-settings-layout" forceExpand={configSearchActive}>
       <SectionCard title="服务端日志参数" icon={<FileSearchOutlined />} note="启动参数">
         {fields['服务端日志参数']}
@@ -773,31 +840,30 @@ export default function ConfigPanel({ instance, config, mods, dirty, baseline, s
     </AccordionGroup>
   )
 
-  const tabs = [
-    { key: 'basic', label: '基础设置', children: basicTab },
-    { key: 'advanced', label: '高级设置', children: advancedTab },
-    { key: 'performance', label: '性能设置', children: performanceTab },
-    { key: 'mods', label: 'MOD 设置', children: modsTab },
-    { key: 'logs', label: '日志参数', children: logsTab },
+  const tabs: ConfigTab[] = [
+    { key: 'basic', label: '基础设置', render: renderBasicTab },
+    { key: 'advanced', label: '高级设置', render: renderAdvancedTab },
+    { key: 'performance', label: '性能设置', render: renderPerformanceTab },
+    { key: 'mods', label: 'MOD 设置', render: renderModsTab },
+    { key: 'logs', label: '日志参数', render: renderLogsTab },
   ]
   const filteredTabs = configSearchActive
     ? tabs.map((tab) => {
-      const tabMatches = normalizeSearchText(tab.label).includes(normalizedConfigSearch)
-      const children = tabMatches ? tab.children : filterSearchNode(tab.children, normalizedConfigSearch)
-      return hasRenderableNode(children) ? { ...tab, children } : null
-    }).filter((tab): tab is typeof tabs[number] => tab !== null)
+      if (normalizeSearchText(tab.label).includes(normalizedConfigSearch)) return tab
+      const children = filterSearchNode(tab.render(), normalizedConfigSearch)
+      return hasRenderableNode(children) ? { ...tab, render: () => children } : null
+    }).filter((tab): tab is ConfigTab => tab !== null)
     : tabs
   const tabsWithSearchState = filteredTabs.length > 0 ? filteredTabs : [{
     key: 'config-search-empty',
     label: '无结果',
     disabled: true,
-    children: (
+    render: () => (
       <div className="config-panel__search-empty">
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的配置项" />
       </div>
     ),
   }]
-  const activeTabKey = tabsWithSearchState.some((tab) => tab.key === activeTab) ? activeTab : tabsWithSearchState[0].key
 
   return (
     <div className="config-panel">
@@ -812,14 +878,7 @@ export default function ConfigPanel({ instance, config, mods, dirty, baseline, s
         </Space>
       </div>
       <div className="config-panel__search">
-        <Input
-          allowClear
-          aria-label="搜索配置项"
-          placeholder="搜索配置项、分组或 INI 参数"
-          prefix={<SearchOutlined />}
-          value={configSearch}
-          onChange={(event) => setConfigSearch(event.target.value)}
-        />
+        <ConfigSearchInput onSearch={setConfigSearch} />
         {configSearchActive && (
           <div className="config-panel__search-meta">
             <span>{filteredTabs.length > 0 ? `已筛选 ${filteredTabs.length} 个页签` : '未找到匹配配置'}</span>
@@ -827,7 +886,7 @@ export default function ConfigPanel({ instance, config, mods, dirty, baseline, s
           </div>
         )}
       </div>
-      <Tabs activeKey={activeTabKey} onChange={setActiveTab} items={tabsWithSearchState} />
+      <ConfigTabs tabs={tabsWithSearchState} />
       <div className="panel-footer-actions">
         <div className="panel-footer-actions__buttons">
           <DirectoryReload key={instance.id} instance={instance} config={config} baseline={baseline} mods={mods} savedMods={savedMods} onAdopt={onAdopt} disabled={!!actionsDisabled}/>
@@ -836,13 +895,20 @@ export default function ConfigPanel({ instance, config, mods, dirty, baseline, s
         </div>
       </div>
 
-      <ItemStackOverrideModal
-        language={language}
-        open={itemStackModalOpen}
-        overrides={itemStackOverrides}
-        onChange={(next) => set('itemStackOverrides', next)}
-        onClose={() => setItemStackModalOpen(false)}
-      />
+      {itemStackModalOpen && (
+        <Modal
+          title="物品单独叠加覆盖" open centered width={1120} maskClosable={false}
+          className="item-stack-modal" loading={!itemCatalog} onCancel={() => setItemStackModalOpen(false)}
+          footer={<Button type="primary" onClick={() => setItemStackModalOpen(false)}>完成</Button>}
+        >
+          {itemCatalog && (
+            <ItemStackOverrideEditor
+              catalog={itemCatalog} language={language} overrides={itemStackOverrides}
+              onChange={next => set('itemStackOverrides', next)}
+            />
+          )}
+        </Modal>
+      )}
       {modDialog === 'manual' && (
         <ManualModDialog
           existingIds={existingModIds}
@@ -1000,4 +1066,4 @@ export default function ConfigPanel({ instance, config, mods, dirty, baseline, s
       </Modal>
     </div>
   )
-}
+})

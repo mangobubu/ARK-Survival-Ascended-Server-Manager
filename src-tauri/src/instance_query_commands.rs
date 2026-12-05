@@ -1,7 +1,6 @@
 use crate::{
     app_state::AppRuntime,
     models::{PortCheckResult, ServerInstance},
-    server_version::with_current_server_version,
     sync_events::{INSTANCE_STATUS_EVENT, INSTANCES_CHANGED_EVENT},
     window_controls,
 };
@@ -15,7 +14,7 @@ pub(crate) fn list_instances_for_runtime(
     Ok(runtime
         .list_instances()?
         .into_iter()
-        .map(with_current_server_version)
+        .map(|instance| runtime.with_instance_details(instance))
         .collect())
 }
 
@@ -24,21 +23,18 @@ pub(crate) fn clear_startup_auto_update_skip_flags_for_runtime(
     runtime: &AppRuntime,
     instance_ids: Vec<String>,
 ) -> Result<Vec<ServerInstance>, String> {
-    let updated = runtime.clear_startup_auto_update_skip_flags(&instance_ids)?;
+    let updated: Vec<_> = runtime
+        .clear_startup_auto_update_skip_flags(&instance_ids)?
+        .into_iter()
+        .map(|instance| runtime.with_instance_details(instance))
+        .collect();
     for instance in &updated {
-        publish_sync_event_best_effort(
-            app,
-            INSTANCE_STATUS_EVENT,
-            with_current_server_version(instance.clone()),
-        );
+        publish_sync_event_best_effort(app, INSTANCE_STATUS_EVENT, instance);
     }
     if !updated.is_empty() {
         publish_instances_changed(app);
     }
-    Ok(updated
-        .into_iter()
-        .map(with_current_server_version)
-        .collect())
+    Ok(updated)
 }
 
 pub(crate) fn check_instance_port_for_runtime(

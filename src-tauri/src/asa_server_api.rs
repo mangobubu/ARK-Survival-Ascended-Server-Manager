@@ -1,15 +1,18 @@
 mod archive;
+pub(crate) mod plugins;
 mod release;
 #[cfg(test)]
 mod tests;
+mod version;
+
+pub(crate) use version::{InstalledApiVersions, is_api_log, version_from_log_line};
 
 use crate::{
     app_state::AppRuntime,
     ark_config::server_binary_dir,
     command_events::{emit_progress_with_transfer, emit_status},
     models::ServerStatus,
-    server_log_events::emit_update_status_logs,
-    steamcmd_process::process_is_running,
+    server_log_events::emit_instance_status_logs,
 };
 use std::{
     fs,
@@ -47,18 +50,47 @@ fn installed_server_dir(install: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-pub(crate) fn launch_executable(server: &Path) -> PathBuf {
-    if let Some(dir) = server.parent()
-        && server.file_name().is_some_and(|name| name.eq_ignore_ascii_case("ArkAscendedServer.exe"))
-        && dir.join(RECEIPT).is_file()
-        && dir.join(CORE).is_file()
-        && dir.join(LOADER).is_file()
-        // 官方可选的 version.dll 加载器直接随游戏进程启动。
-        && !dir.join("version.dll").is_file()
-    {
-        return dir.join(LOADER);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ApiInstallation {
+    Missing,
+    Incomplete,
+    ExeLoader,
+    VersionDll,
+}
+
+impl ApiInstallation {
+    pub(crate) fn detect(server: &Path) -> Self {
+        if !server
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("ArkAscendedServer.exe"))
+            || !server.is_file()
+        {
+            return Self::Missing;
+        }
+        let core = server.with_file_name(CORE).is_file();
+        let loader = server.with_file_name(LOADER).is_file();
+        if core && server.with_file_name("version.dll").is_file() {
+            Self::VersionDll
+        } else if core && loader {
+            Self::ExeLoader
+        } else if core || loader {
+            Self::Incomplete
+        } else {
+            Self::Missing
+        }
     }
-    server.to_owned()
+
+    pub(crate) fn ready(self) -> bool {
+        matches!(self, Self::ExeLoader | Self::VersionDll)
+    }
+
+    pub(crate) fn executable(self, server: &Path) -> PathBuf {
+        if self == Self::ExeLoader {
+            server.with_file_name(LOADER)
+        } else {
+            server.to_owned()
+        }
+    }
 }
 
 fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
@@ -98,7 +130,9 @@ async fn deploy(
     report: impl Fn(&str),
 ) -> Result<String, String> {
     let _guard = cancellable(&cancel, async { Ok(DEPLOY_LOCK.lock().await) }).await?;
-    let existing = archive::checked_path(&dir, Path::new(CORE))?.is_file();
+    archive::checked_path(&dir, Path::new(CORE))?;
+    let existing =
+        ApiInstallation::detect(&dir.join("ArkAscendedServer.exe")) != ApiInstallation::Missing;
     report(if existing {
         "已检测到 ASA Server API，正在核对官方最新版本"
     } else {
@@ -147,19 +181,8 @@ pub(crate) async fn deploy_for_runtime(
     runtime: &AppRuntime,
     id: &str,
 ) -> Result<String, String> {
-    let operation = runtime.begin_update(id)?;
-    let instance = runtime.get_instance(id)?;
+    let (instance, operation) = runtime.begin_instance_update(id)?;
     let dir = installed_server_dir(Path::new(&instance.install_path))?;
-    if instance.status != ServerStatus::Stopped
-        || runtime.lock_processes()?.contains_key(id)
-        || instance
-            .pid
-            .map(process_is_running)
-            .transpose()?
-            .unwrap_or(false)
-    {
-        return Err("请先停止实例，再部署 ASA Server API".into());
-    }
     let client = reqwest::Client::builder()
         .https_only(true)
         .connect_timeout(Duration::from_secs(20))
@@ -180,14 +203,14 @@ pub(crate) async fn deploy_for_runtime(
             Default::default(),
         );
     };
-    progress("deployingApi", "等待检查 ASA Server API 版本");
+    progress("deployingApi", "正在检查 ASA Server API 版本");
     let _ = emit_status(app, runtime, id);
     let log = |level: &str, message: &str| {
-        let _ = emit_update_status_logs(app, runtime, &instance.name, level, message, None);
+        let _ = emit_instance_status_logs(app, runtime, &instance.name, level, message, None);
     };
     let result = deploy(
         dir,
-        &runtime.data_dir().join("cache/asa-server-api"),
+        &runtime.api_package_cache_dir(),
         &client,
         DOWNLOAD_URL,
         operation.cancel_token(),
@@ -203,12 +226,16 @@ pub(crate) async fn deploy_for_runtime(
         Err(error) => (
             "failed",
             "error",
-            format!("ASA Server API 部署失败：{error}"),
+            format!("ASA Server API 安装或更新失败：{error}"),
         ),
     };
     progress(phase, &message);
     log(level, &message);
-    runtime.update_instance_status(id, ServerStatus::Stopped, None)?;
+    if result.is_err() && instance.status == ServerStatus::Error {
+        runtime.update_instance_status(id, instance.status, instance.last_error)?;
+    } else {
+        runtime.update_instance_status(id, ServerStatus::Stopped, None)?;
+    }
     let _ = emit_status(app, runtime, id);
     result
 }

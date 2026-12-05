@@ -7,8 +7,11 @@ pub(crate) const MAX_LOG_LINES: usize = 1_500;
 
 pub(crate) fn recover_stale_update_statuses(data: &mut ManagerData) -> bool {
     let mut recovered_instances = Vec::new();
+    let mut changed = false;
 
     for instance in &mut data.instances {
+        // 旧管理器留下的一次性跳过标记不再阻止本次按版本检查。
+        changed |= std::mem::take(&mut instance.skip_auto_update_on_start_once);
         if instance.status != ServerStatus::Updating {
             continue;
         }
@@ -18,19 +21,18 @@ pub(crate) fn recover_stale_update_statuses(data: &mut ManagerData) -> bool {
         instance.players = 0;
         instance.last_error = None;
         instance.last_stopped_at = Some(current_timestamp_text());
-        instance.skip_auto_update_on_start_once = true;
+        changed = true;
         recovered_instances.push(instance.name.clone());
     }
 
-    let changed = !recovered_instances.is_empty();
     for instance_name in recovered_instances {
-        push_update_status_logs(
+        push_instance_status_logs(
             data,
             &instance_name,
             "warn",
             "服务端安装/更新已停止",
             Some(
-                "上次安装/更新在管理器关闭前中断，已自动恢复为已停止。如需继续，请重新执行安装/更新。",
+                "上次安装/更新在管理器关闭前中断，已自动恢复为已停止，本次将按启动更新设置检查服务端版本。",
             ),
         );
     }
@@ -38,7 +40,7 @@ pub(crate) fn recover_stale_update_statuses(data: &mut ManagerData) -> bool {
     changed
 }
 
-pub(crate) fn push_update_status_logs(
+pub(crate) fn push_instance_status_logs(
     data: &mut ManagerData,
     instance: &str,
     level: &str,

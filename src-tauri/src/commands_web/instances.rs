@@ -12,7 +12,6 @@ use crate::{
         stop_instance_for_runtime,
     },
     server_rcon,
-    server_version::with_current_server_version,
     sync_events::{ADD_INSTANCE_CREATED_EVENT, INSTANCE_DELETED_EVENT},
 };
 use serde_json::{Value, json};
@@ -53,7 +52,7 @@ pub(super) fn create_instance(
 ) -> Result<Value, String> {
     let payload: AddInstancePayload = required_arg(args, "payload")?;
     let auto_install = payload.auto_install;
-    let instance = with_current_server_version(runtime.create_instance(payload)?);
+    let instance = runtime.with_instance_details(runtime.create_instance(payload)?);
     emit_instance_created_log(app, runtime, &instance)?;
     publish_sync_event_best_effort(
         app,

@@ -1,8 +1,7 @@
-use super::support::{required_arg, to_json};
+use super::support::{optional_arg, required_arg, to_json};
 use crate::{
     app_state::AppRuntime, curseforge, instance_config_commands, instance_data_commands,
     models::ModItem, server_lifecycle::apply_instance_config_and_restart_for_runtime,
-    server_version::with_current_server_version,
 };
 use serde_json::Value;
 use tauri::AppHandle;
@@ -22,7 +21,7 @@ pub(super) fn read_server_directory_config(
 pub(super) fn list_host_directories(runtime: &AppRuntime, args: &Value) -> Result<Value, String> {
     to_json(instance_data_commands::list_host_directories_for_runtime(
         runtime,
-        super::support::optional_arg(args, "path")?,
+        optional_arg(args, "path")?,
     )?)
 }
 
@@ -48,13 +47,14 @@ pub(super) fn save_instance_config(
     let instance_id: String = required_arg(args, "instanceId")?;
     let config: Value = required_arg(args, "config")?;
     let mods: Vec<ModItem> = required_arg(args, "mods")?;
-    to_json(with_current_server_version(
+    to_json(runtime.with_instance_details(
         instance_config_commands::save_config_with_operation_for_runtime(
             app,
             runtime,
             &instance_id,
             config,
             mods,
+            optional_arg(args, "sourceClientId")?,
         )?,
     ))
 }
@@ -68,8 +68,15 @@ pub(super) async fn apply_instance_config(
     let config: Value = required_arg(args, "config")?;
     let mods: Vec<ModItem> = required_arg(args, "mods")?;
     to_json(
-        apply_instance_config_and_restart_for_runtime(app, runtime, instance_id, config, mods)
-            .await?,
+        apply_instance_config_and_restart_for_runtime(
+            app,
+            runtime,
+            instance_id,
+            config,
+            mods,
+            optional_arg(args, "sourceClientId")?,
+        )
+        .await?,
     )
 }
 

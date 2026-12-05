@@ -1,5 +1,8 @@
 use crate::models::{GlobalSettings, ServerInstance};
 
+#[cfg(any(windows, test))]
+mod rule_changes;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FirewallRuleSummary {
     pub(crate) label: String,
@@ -149,18 +152,6 @@ fn ensure_rule_specs(
             .map_err(|error| format!("无法执行 netsh 配置 Windows 防火墙：{error}"))
     }
 
-    fn rule_exists(name: &str) -> Result<bool, String> {
-        let args = vec![
-            "advfirewall".to_string(),
-            "firewall".to_string(),
-            "show".to_string(),
-            "rule".to_string(),
-            format!("name={name}"),
-        ];
-        let output = run_netsh(&args)?;
-        Ok(output.status.success())
-    }
-
     fn powershell_quote(value: &str) -> String {
         format!("'{}'", value.replace('\'', "''"))
     }
@@ -227,36 +218,8 @@ fn ensure_rule_specs(
 
     let mut elevated_commands = Vec::new();
     let mut failures = Vec::new();
-    let mut commands = Vec::new();
-    for spec in specs {
-        let args = if rule_exists(&spec.name)? {
-            spec.set_args()
-        } else {
-            spec.add_args()
-        };
-        let label = format!(
-            "{} {} {}",
-            spec.summary.label, spec.summary.protocol, spec.summary.port
-        );
-        commands.push((label, args));
-    }
-    if let Some(name) = legacy_query_rule
-        && rule_exists(name)?
-    {
-        commands.push((
-            name.to_string(),
-            vec![
-                "advfirewall".into(),
-                "firewall".into(),
-                "delete".into(),
-                "rule".into(),
-                format!("name={name}"),
-                "dir=in".into(),
-                "protocol=UDP".into(),
-            ],
-        ));
-    }
-    for (label, args) in commands {
+    let existing = rule_changes::read_rules(specs, legacy_query_rule)?;
+    for (label, args) in rule_changes::pending_commands(specs, legacy_query_rule, &existing) {
         let output = run_netsh(&args)?;
         if output.status.success() {
             continue;
@@ -298,10 +261,13 @@ mod tests {
             cluster_id: String::new(),
             description: String::new(),
             pid: None,
+            memory_usage_bytes: None,
             last_started_at: None,
             last_stopped_at: None,
             server_version: String::new(),
             version_state: "未安装".to_string(),
+            server_api_installed: None,
+            server_api_version: None,
             last_error: None,
             skip_auto_update_on_start_once: false,
         }

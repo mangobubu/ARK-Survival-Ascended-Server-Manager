@@ -32,6 +32,9 @@ pub(crate) async fn handle_web_invoke(
         "get_web_acme_certificate_status" => settings::get_web_acme_certificate_status(&runtime),
         "unban_web_security_ip" => settings::unban_web_security_ip(&app, &args),
         "list_instances" => instances::list_instances(&runtime),
+        "get_official_server_version" => {
+            support::to_json(crate::server_version::official::get_official_server_version().await?)
+        }
         "clear_startup_auto_update_skip_flags" => {
             instances::clear_startup_auto_update_skip_flags(&app, &runtime, &args)
         }
@@ -39,6 +42,9 @@ pub(crate) async fn handle_web_invoke(
         "create_instance" => instances::create_instance(&app, &runtime, &args),
         "read_server_directory_config" => config::read_server_directory_config(&runtime, &args),
         "list_host_directories" => config::list_host_directories(&runtime, &args),
+        "list_host_network_interfaces" => {
+            support::to_json(crate::host_network::list_host_network_interfaces().await?)
+        }
         "get_instance_config" => config::get_instance_config(&runtime, &args),
         "get_instance_mods" => config::get_instance_mods(&runtime, &args),
         "save_instance_config" => config::save_instance_config(&app, &runtime, &args),
@@ -58,6 +64,15 @@ pub(crate) async fn handle_web_invoke(
             .await?,
         ),
         "start_instance" => instances::start_instance(app, runtime, &args).await,
+        "list_api_plugin_catalog" => support::to_json(
+            crate::asa_server_api::plugins::list_api_plugin_catalog(support::required_arg(&args, "refresh")?).await?,
+        ),
+        "list_installed_api_plugins" => support::to_json(
+            crate::asa_server_api::plugins::inventory(&runtime, &support::required_arg::<String>(&args, "instanceId")?).await?,
+        ),
+        "manage_api_plugin" => support::to_json(
+            crate::asa_server_api::plugins::manage(&app, &runtime, &support::required_arg::<String>(&args, "instanceId")?, support::required_arg(&args, "action")?, false).await?,
+        ),
         "stop_instance" => instances::stop_instance(app, runtime, &args),
         "restart_instance" => instances::restart_instance(app, runtime, &args).await,
         "refresh_instance_status" => {
@@ -77,6 +92,24 @@ pub(crate) async fn handle_web_invoke(
         "import_instance_config_upload" => {
             data::import_instance_config_upload(&app, &runtime, &args)
         }
+        "preview_profile_import" => support::to_json(
+            crate::profile_import::preview_for_runtime(
+                runtime,
+                support::required_arg(&args, "files")?,
+                false,
+            )
+            .await?,
+        ),
+        "import_profiles" => support::to_json(
+            crate::profile_import::apply_for_runtime(
+                app,
+                runtime,
+                support::required_arg(&args, "files")?,
+                false,
+                support::required_arg(&args, "decisions")?,
+            )
+            .await?,
+        ),
         "list_instance_files" => file_manager::list_instance_files(&runtime, &args),
         "create_instance_file_entry" => file_manager::create_instance_file_entry(&runtime, &args),
         "rename_instance_file_entry" => file_manager::rename_instance_file_entry(&runtime, &args),

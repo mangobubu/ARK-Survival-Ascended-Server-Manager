@@ -16,21 +16,27 @@ impl RconPlayer {
         Self::new(name, "")
     }
 
-    pub(crate) fn presence_key(&self) -> String {
-        if self.identity.is_empty() {
-            self.name_key()
+    pub(crate) fn matches(&self, other: &Self) -> bool {
+        if self.identity.is_empty() || other.identity.is_empty() {
+            self.name.eq_ignore_ascii_case(&other.name)
         } else {
-            self.identity.to_ascii_lowercase()
+            self.identity.eq_ignore_ascii_case(&other.identity)
         }
-    }
-
-    pub(crate) fn name_key(&self) -> String {
-        self.name.to_ascii_lowercase()
     }
 }
 
-pub(crate) fn parse_list_players_count(response: &str) -> u32 {
-    parse_list_players(response).len() as u32
+pub(crate) fn split_player_identity(raw: &str) -> Option<(&str, &str)> {
+    let (name, details) = raw.rsplit_once('[')?;
+    let (fields, _) = details.split_once(']')?;
+    let (key, value) = fields.split_once(':')?;
+    if !["UniqueNetId", "SteamID", "EOSID"]
+        .iter()
+        .any(|tag| key.eq_ignore_ascii_case(tag))
+    {
+        return None;
+    }
+    let id = value.split_whitespace().next().unwrap_or_default();
+    Some((name.trim_end(), id))
 }
 
 pub(crate) fn parse_list_players(response: &str) -> Vec<RconPlayer> {
@@ -80,6 +86,10 @@ fn parse_identity_player_line(line: &str) -> Option<RconPlayer> {
 }
 
 fn parse_name_and_identity(raw: &str) -> Option<RconPlayer> {
+    if let Some((name, id)) = split_player_identity(raw) {
+        let name = normalize_player_name(name);
+        return (!name.is_empty()).then(|| RconPlayer::new(name, id));
+    }
     if let Some((name, identity)) = raw.trim().split_once(',') {
         let name = normalize_player_name(name);
         let identity = normalize_identity(identity);
@@ -124,15 +134,14 @@ mod tests {
 
     #[test]
     fn listplayers_empty_response_counts_zero() {
-        assert_eq!(parse_list_players_count(""), 0);
-        assert_eq!(parse_list_players_count("No Players Connected"), 0);
+        assert!(parse_list_players("").is_empty());
+        assert!(parse_list_players("No Players Connected").is_empty());
     }
 
     #[test]
     fn listplayers_indexed_rows_are_counted() {
         let response = "0. Mango, 0002fb4340044418b2898e39b\n1. Survivor, 76561198000000000";
 
-        assert_eq!(parse_list_players_count(response), 2);
         assert_eq!(
             parse_list_players(response),
             vec![
@@ -146,13 +155,20 @@ mod tests {
     fn listplayers_unique_net_id_rows_are_counted() {
         let response = "Mango [UniqueNetId:0002fb4340044418b2898e39b]\nBob [UniqueNetId:0002fb4340044418b2898e40c]";
 
-        assert_eq!(parse_list_players_count(response), 2);
         assert_eq!(
             parse_list_players(response),
             vec![
                 RconPlayer::new("Mango", "0002fb4340044418b2898e39b"),
                 RconPlayer::new("Bob", "0002fb4340044418b2898e40c"),
             ]
+        );
+    }
+
+    #[test]
+    fn listplayers_identity_excludes_platform_and_preserves_clan_tags() {
+        assert_eq!(
+            parse_list_players("0. [CN] ManGo [UniqueNetId:0123abcd Platform:None]"),
+            vec![RconPlayer::new("[CN] ManGo", "0123abcd")]
         );
     }
 

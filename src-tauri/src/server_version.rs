@@ -1,5 +1,8 @@
-﻿mod files;
+#[cfg(windows)]
+mod executable;
+mod files;
 mod manifest;
+pub(crate) mod official;
 mod parser;
 mod types;
 

@@ -2,26 +2,30 @@ use crate::{
     app_state::AppRuntime,
     command_events::{emit_instance_log, emit_status},
     models::{ServerInstance, ServerStatus},
-    server_version::with_current_server_version,
 };
-use std::process::ExitStatus;
+use std::{process::ExitStatus, time::SystemTime};
 use tauri::AppHandle;
 
 pub(crate) fn take_exited_instance_process(
     runtime: &AppRuntime,
     instance_id: &str,
-) -> Result<Option<ExitStatus>, String> {
+    expected_start: Option<SystemTime>,
+) -> Result<Option<(ExitStatus, SystemTime)>, String> {
     let mut processes = runtime.lock_processes()?;
-    let Some(process) = processes.get_mut(instance_id) else {
+    let Some(process) = processes
+        .get_mut(instance_id)
+        .filter(|process| expected_start.is_none_or(|start| process.started_at == start))
+    else {
         return Ok(None);
     };
     let exit_status = process
         .try_wait()
         .map_err(|error| format!("刷新进程状态失败：{error}"))?;
-    if exit_status.is_some() {
+    let exit = exit_status.map(|status| (status, process.started_at));
+    if exit.is_some() {
         processes.remove(instance_id);
     }
-    Ok(exit_status)
+    Ok(exit)
 }
 
 pub(crate) fn apply_exited_instance_status(
@@ -29,6 +33,7 @@ pub(crate) fn apply_exited_instance_status(
     runtime: &AppRuntime,
     instance_id: &str,
     exit_status: ExitStatus,
+    started_at: SystemTime,
 ) -> Result<ServerInstance, String> {
     let instance = runtime.get_instance(instance_id)?;
     emit_instance_log(
@@ -39,11 +44,15 @@ pub(crate) fn apply_exited_instance_status(
         &format!("检测到服务端进程已退出：{exit_status}"),
     )?;
 
-    let updated = if !exit_status.success() {
-        let error = if instance.status == ServerStatus::Starting {
-            format!("服务端启动过程中退出：{exit_status}")
-        } else {
-            format!("服务端进程异常退出：{exit_status}")
+    let starting = instance.status == ServerStatus::Starting;
+    let diagnosis = starting
+        .then(|| super::mod_network::startup_diagnosis(&instance, started_at))
+        .flatten();
+    let updated = if !exit_status.success() || diagnosis.is_some() {
+        let error = match diagnosis {
+            Some(detail) => format!("服务端启动过程中退出：{exit_status}。{detail}"),
+            None if starting => format!("服务端启动过程中退出：{exit_status}"),
+            None => format!("服务端进程异常退出：{exit_status}"),
         };
         emit_instance_log(app, runtime, &instance.name, "error", &error)?;
         runtime.set_instance_pid(instance_id, None, ServerStatus::Error)?;
@@ -52,5 +61,5 @@ pub(crate) fn apply_exited_instance_status(
         runtime.set_instance_pid(instance_id, None, ServerStatus::Stopped)?
     };
     emit_status(app, runtime, instance_id)?;
-    Ok(with_current_server_version(updated))
+    Ok(runtime.with_instance_details(updated))
 }

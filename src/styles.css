@@ -376,9 +376,22 @@ button, input, textarea { font: inherit; }
 .instance-list-card .ant-table { background: transparent; }
 .instance-list-card .ant-table-wrapper { min-height: 0; overflow: auto; padding: 0 8px 8px; }
 .instance-list-card .ant-table-cell { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.instance-list-card .ant-table-selection-column .ant-table-selection { position: static; }
+.instance-list-card .ant-table-selection-column .ant-checkbox-wrapper {
+  position: absolute;
+  inset: 0;
+  align-items: center;
+  justify-content: center;
+}
 .instance-list-card .ant-table-thead > tr > th { height: 36px; padding-block: 6px; color: #8ca0b2; font-size: 12px; font-weight: 500; }
 .instance-list-card .ant-table-tbody > tr > td { height: 49px; padding-block: 7px; color: #c7d5e1; font-size: 12px; cursor: pointer; }
 .instance-list-card .ant-table-tbody > tr.selected-instance-row > td { background: rgba(0, 126, 215, .105) !important; box-shadow: inset 0 1px rgba(13, 137, 220, .1), inset 0 -1px rgba(13, 137, 220, .1); }
+.instance-list-card .ant-table-tbody > tr[data-status="running"] > .ant-table-cell {
+  background: var(--ant-color-success-bg);
+}
+.instance-list-card .ant-table-tbody > tr[data-status="running"]:is(:hover, .selected-instance-row, .ant-table-row-selected) > .ant-table-cell {
+  background: var(--ant-color-success-bg-hover) !important;
+}
 
 .instance-name { display: flex; align-items: center; gap: 8px; }
 .instance-name strong { font-weight: 500; }
@@ -391,6 +404,8 @@ button, input, textarea { font: inherit; }
 .map-name { display: flex; align-items: center; gap: 8px; }
 .map-name b { color: #00aaff; font-size: 17px; }
 .mono-text { color: #a8b9c6; font-variant-numeric: tabular-nums; }
+.official-server-version { color: #51c6ff; font-weight: 600; }
+.instance-api-version { overflow: hidden; text-overflow: ellipsis; font-size: 11px; line-height: 1.4; }
 .player-cell { width: 100%; }
 .player-cell .ant-progress { display: block; width: 82%; line-height: 1; }
 .player-cell .ant-progress-inner { height: 4px !important; }
@@ -445,10 +460,19 @@ button, input, textarea { font: inherit; }
 .log-tab-label small { min-width: 20px; padding: 1px 5px; border: 1px solid #123b58; border-radius: 999px; color: #5fbef0; background: rgba(6, 28, 46, .8); font-size: 10px; line-height: 1.35; text-align: center; }
 .log-console-panel { position: relative; flex: 1 1 0; min-height: 0; height: 100%; }
 .log-console-panel--titled { display: flex; flex-direction: column; }
+.log-copy-button.ant-btn {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  z-index: 2;
+  width: 27px;
+  height: 27px;
+}
+.log-console-panel--titled .log-copy-button.ant-btn { top: 2px; }
 .log-console-panel__title {
   flex: 0 0 32px;
   min-height: 32px;
-  padding: 0 8px 0 12px;
+  padding: 0 46px 0 12px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -458,12 +482,12 @@ button, input, textarea { font: inherit; }
 }
 .log-console-panel__title > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .log-console-panel__title small { min-width: 22px; margin-left: auto; padding: 1px 5px; border: 1px solid #123b58; border-radius: 999px; color: #5fbef0; background: rgba(6, 28, 46, .8); font-size: 10px; line-height: 1.35; text-align: center; }
-.log-console { flex: 1 1 0; min-height: 0; height: 100%; padding: 10px 50px 10px 16px; overflow-x: auto; overflow-y: auto; overscroll-behavior: contain; color: #8ca2b4; font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; font-size: 11px; line-height: 1.75; }
+.log-console { flex: 1 1 0; min-height: 0; height: 100%; padding: 10px 82px 10px 16px; overflow-x: auto; overflow-y: auto; overscroll-behavior: contain; color: #8ca2b4; font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; font-size: 11px; line-height: 1.75; }
 .log-console-panel--titled .log-console { height: 0; padding-right: 16px; }
 .log-console__clear.ant-btn {
   position: absolute;
   top: 8px;
-  right: 12px;
+  right: 46px;
   z-index: 2;
   width: 27px;
   height: 27px;
@@ -719,19 +743,25 @@ button, input, textarea { font: inherit; }
   .curseforge-catalog-item__release strong { grid-column: auto; }
 }
 .panel-footer-actions { flex: 0 0 auto; padding: 8px 10px; display: flex; flex-direction: column; align-items: stretch; gap: 7px; border-top: 1px solid #0e2c43; background: #041321; }
-.panel-footer-actions__buttons { display: grid; grid-template-columns: minmax(max-content, .85fr) minmax(0, 1.4fr); gap: 7px; }
+.panel-footer-actions__buttons { display: grid; grid-template-columns: repeat(auto-fit, 112px); gap: 7px; }
 .panel-footer-actions__buttons .ant-btn { min-width: 0; padding-inline: 7px; font-size: 11px; }
 
 .quick-actions { flex: 0 0 50px; margin-top: 8px; padding: 5px 12px; display: flex; align-items: center; gap: 16px; }
 .quick-actions__title { flex: 0 0 95px; color: #c5d4df; }
 .quick-actions__title::before { content: '✣'; margin-right: 8px; color: #00aeff; }
-.quick-actions__buttons { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.quick-actions__buttons { flex: 1; min-width: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
 .quick-actions__buttons .ant-btn { width: 100%; min-width: 0; height: 38px; padding-inline: 8px; color: #00b3ff; background: rgba(4, 25, 42, .7); }
 .quick-actions__buttons .ant-btn .ant-btn-icon { flex: 0 0 auto; }
 .quick-actions__buttons .ant-btn > span:not(.ant-btn-icon) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quick-actions__buttons .green-button { color: #16d17c; border-color: #105439; background: rgba(7, 38, 29, .65); }
 .quick-actions__buttons .gold-button { color: #ffc225; border-color: #6e530f; background: rgba(54, 43, 8, .5); }
 .web-import-file-input { display: none; }
+.profile-import, .profile-import-body, .profile-import-field { display: grid; gap: 8px; }
+.profile-import { gap: 14px; }
+.profile-import-body { max-height: 52vh; overflow-y: auto; }
+.profile-import summary { cursor: pointer; }
+.profile-import-row { padding: 12px; border: 1px solid var(--ant-color-border, #66778866); border-radius: 6px; }
+.profile-import-field { margin: 10px 0 0 22px; overflow-wrap: anywhere; }
 
 .app-footer { min-height: 36px; flex: 0 0 36px; margin: 0 18px 8px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between; gap: 20px; border: 1px solid #103149; border-radius: 5px; background: linear-gradient(90deg, #041321, #03101c); font-size: 10px; }
 .app-footer > div { display: flex; gap: 30px; color: #71899c; }
@@ -807,7 +837,9 @@ button, input, textarea { font: inherit; }
 .steamcmd-progress-stats span { display: block; margin-bottom: 4px; color: #70899c; font-size: 10px; }
 .steamcmd-progress-stats strong { color: #d8eaf6; font-size: 13px; font-variant-numeric: tabular-nums; }
 .steamcmd-progress-note { font-size: 10px; }
-.steamcmd-install-log { margin-top: 12px; }
+.steamcmd-install-log { position: relative; margin-top: 12px; }
+.steamcmd-install-log > .ant-typography { display: flex; align-items: center; min-height: 27px; padding-right: 40px; }
+.steamcmd-install-log .log-copy-button.ant-btn { top: 0; right: 0; }
 .steamcmd-log-output {
   margin: 6px 0 0;
   min-height: 5em;
@@ -1721,6 +1753,8 @@ button, input, textarea { font: inherit; }
 }
 
 .rcon-command-panel { overflow: visible; }
+.rcon-log-panel { position: relative; }
+.rcon-log-panel .rcon-panel__title { padding-right: 50px; }
 
 .rcon-panel__title {
   flex: 0 0 42px;
@@ -2253,6 +2287,7 @@ html.theme-light .empty-log {
   color: #5d7082;
 }
 
+html.theme-light .official-server-version,
 html.theme-light .instance-job-progress__phase { color: #0a6fa8; }
 
 html.theme-light .themed-scrollbar {
@@ -2383,3 +2418,12 @@ html.theme-light .item-stack-editor-table td {
 html.theme-light .item-stack-editor-table tbody tr:hover td {
   background: #f5fbff !important;
 }
+
+.api-plugin-manager { display: grid; gap: 12px; }
+.api-plugin-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.api-plugin-toolbar .ant-input-affix-wrapper { flex: 1 1 210px; min-width: 140px; }
+.api-plugin-name { display: grid; min-width: 0; gap: 2px; }
+.api-plugin-name .ant-typography { font-size: 12px; }
+.api-plugin-link { padding: 0; border: 0; background: transparent; color: var(--ant-color-link, #2792cb); font: inherit; font-weight: 600; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.api-plugin-link:hover { text-decoration: underline; }
+.api-plugin-associate { width: 100%; }

@@ -1,6 +1,7 @@
-import type { RefObject } from 'react'
+import { memo, useEffect, useRef } from 'react'
 import { DeleteOutlined } from '@ant-design/icons'
 import { Button, Tooltip } from 'antd'
+import LogCopyButton from './LogCopyButton'
 import type { LogClearScope, LogLine } from './types'
 
 export const APPLICATION_LOG_TAB_KEY = 'application'
@@ -29,12 +30,20 @@ export function LogTabLabel({ title, count }: { title: string; count: number }) 
   )
 }
 
+const LogRows = memo(function LogRows({ lines, showInstance }: { lines: LogLine[]; showInstance: boolean }) {
+  return lines.map((line) => (
+    <div className={`log-line log-line--${line.level}`} key={line.id}>
+      <span>[{line.time}]</span>{showInstance && <b title={line.instance}>[{line.instance}]</b>}<span>{line.message}</span>
+    </div>
+  ))
+})
+
 export function LogConsole({
   title,
   lines,
   showInstance,
   emptyText,
-  consoleRef,
+  autoScroll,
   clearTitle,
   onClear,
 }: {
@@ -42,10 +51,17 @@ export function LogConsole({
   lines: LogLine[]
   showInstance: boolean
   emptyText: string
-  consoleRef?: RefObject<HTMLDivElement | null>
+  autoScroll: boolean
   clearTitle: string
   onClear: () => void | Promise<void>
 }) {
+  const consoleRef = useRef<HTMLDivElement>(null)
+  const latestId = lines.at(-1)?.id
+  useEffect(() => {
+    const element = consoleRef.current
+    if (autoScroll && element) element.scrollTop = element.scrollHeight
+  }, [autoScroll, latestId])
+
   const clearButton = (
     <Tooltip title={clearTitle}>
       <Button
@@ -72,12 +88,16 @@ export function LogConsole({
           {clearButton}
         </div>
       ) : clearButton}
+      <LogCopyButton
+        logName={title ?? '应用日志'}
+        disabled={lines.length === 0}
+        getText={() => lines.map(({ time, instance, message }) => {
+          const instanceLabel = showInstance ? `[${instance}] ` : ''
+          return `[${time}] ${instanceLabel}${message}`
+        }).join('\n')}
+      />
       <div className={`log-console themed-scrollbar${showInstance ? '' : ' log-console--server'}`} ref={consoleRef}>
-        {lines.length === 0 ? <div className="empty-log">{emptyText}</div> : lines.map((line) => (
-          <div className={`log-line log-line--${line.level}`} key={line.id}>
-            <span>[{line.time}]</span>{showInstance && <b title={line.instance}>[{line.instance}]</b>}<span>{line.message}</span>
-          </div>
-        ))}
+        {lines.length === 0 ? <div className="empty-log">{emptyText}</div> : <LogRows lines={lines} showInstance={showInstance} />}
       </div>
     </div>
   )
@@ -86,15 +106,13 @@ export function LogConsole({
 export function InstanceLogPanes({
   consoleLines,
   fileLines,
-  consoleRef,
-  fileRef,
+  autoScroll,
   onClearConsole,
   onClearFile,
 }: {
   consoleLines: LogLine[]
   fileLines: LogLine[]
-  consoleRef?: RefObject<HTMLDivElement | null>
-  fileRef?: RefObject<HTMLDivElement | null>
+  autoScroll: boolean
   onClearConsole: () => void | Promise<void>
   onClearFile: () => void | Promise<void>
 }) {
@@ -105,7 +123,7 @@ export function InstanceLogPanes({
         lines={consoleLines}
         showInstance={false}
         emptyText="暂无服务端窗口日志"
-        consoleRef={consoleRef}
+        autoScroll={autoScroll}
         clearTitle="清除服务端窗口日志"
         onClear={onClearConsole}
       />
@@ -114,7 +132,7 @@ export function InstanceLogPanes({
         lines={fileLines}
         showInstance={false}
         emptyText="暂无游戏日志文件"
-        consoleRef={fileRef}
+        autoScroll={autoScroll}
         clearTitle="清除游戏日志文件"
         onClear={onClearFile}
       />

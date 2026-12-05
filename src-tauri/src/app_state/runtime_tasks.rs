@@ -1,12 +1,14 @@
 use super::AppRuntime;
 use crate::asa_server_process::TrackedServerProcess;
-use crate::models::ServerInstance;
+use crate::models::{ServerInstance, ServerStatus};
+use crate::steamcmd_process::process_is_running;
 use std::{
     collections::{HashMap, HashSet},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::SystemTime,
 };
 
 pub(crate) struct LifecycleOperationGuard {
@@ -55,6 +57,18 @@ impl Drop for LifecycleOperationGuard {
 }
 
 impl AppRuntime {
+    pub(crate) fn is_instance_process_tracked(
+        &self,
+        instance_id: &str,
+        started_at: SystemTime,
+    ) -> bool {
+        self.lock_processes().is_ok_and(|processes| {
+            processes
+                .get(instance_id)
+                .is_some_and(|process| process.started_at == started_at)
+        })
+    }
+
     pub(crate) fn lock_processes(
         &self,
     ) -> Result<std::sync::MutexGuard<'_, HashMap<String, TrackedServerProcess>>, String> {
@@ -136,6 +150,25 @@ impl AppRuntime {
             update_cancels: Arc::clone(&self.update_cancels),
             cancel,
         })
+    }
+
+    pub(crate) fn begin_instance_update(
+        &self,
+        id: &str,
+    ) -> Result<(ServerInstance, UpdateOperationGuard), String> {
+        let operation = self.begin_update(id)?;
+        let instance = self.get_instance(id)?;
+        if !matches!(instance.status, ServerStatus::Stopped | ServerStatus::Error)
+            || self.lock_processes()?.contains_key(id)
+            || instance
+                .pid
+                .map(process_is_running)
+                .transpose()?
+                .unwrap_or(false)
+        {
+            return Err(format!("请先停止 {} 再安装/更新", instance.name));
+        }
+        Ok((instance, operation))
     }
 
     pub fn cancel_update(&self, instance_id: &str) -> Result<bool, String> {

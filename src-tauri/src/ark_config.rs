@@ -54,8 +54,11 @@ pub(crate) fn apply_with_previous(
 }
 
 pub fn config_dir(instance: &ServerInstance) -> PathBuf {
-    Path::new(&instance.install_path)
-        .join("ShooterGame")
+    install_config_dir(Path::new(&instance.install_path))
+}
+
+pub(crate) fn install_config_dir(root: &Path) -> PathBuf {
+    root.join("ShooterGame")
         .join("Saved")
         .join("Config")
         .join("WindowsServer")
@@ -71,11 +74,15 @@ pub(crate) fn server_binary_dir(root: &Path) -> PathBuf {
     root.join("ShooterGame").join("Binaries").join("Win64")
 }
 
+pub(crate) fn asa_server_executable(root: &Path) -> PathBuf {
+    server_binary_dir(root).join("ArkAscendedServer.exe")
+}
+
 pub fn server_executable(instance: &ServerInstance) -> Option<PathBuf> {
-    let dir = server_binary_dir(Path::new(&instance.install_path));
+    let root = Path::new(&instance.install_path);
     [
-        dir.join("ArkAscendedServer.exe"),
-        dir.join("ShooterGameServer.exe"),
+        asa_server_executable(root),
+        server_binary_dir(root).join("ShooterGameServer.exe"),
     ]
     .into_iter()
     .find(|path| path.is_file())

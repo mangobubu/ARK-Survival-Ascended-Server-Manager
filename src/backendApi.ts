@@ -1,13 +1,19 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { getWebApiBaseUrl, isTauriRuntime } from './runtime'
+import type { ApiPluginAction, ApiPluginResource, InstalledApiPlugin } from './apiPlugins'
 import type {
   AddInstancePayload,
+  ProfileDecision,
+  ProfileImportFile,
+  ProfileOutcome,
+  ProfilePreview,
   AsaConfigMetadataDocument,
   BackupItem,
   CurseForgeModSearchResult,
   ExportResult,
   GlobalSettings,
   HostDirectoryListing,
+  HostNetworkInterface,
   ImportResult,
   ImportedServerConfigPreview,
   InstanceDirectoryListing,
@@ -126,8 +132,18 @@ async function invokeCommand<T>(command: string, args: Record<string, unknown> =
 
 async function webInvoke<T>(command: string, args: Record<string, unknown>) {
   const policy = await getWebCommandSecurityPolicy(command)
+  if (policy.risk === 'high' && !window.confirm(
+    `即将执行高风险 Web 管理操作：${policy.label}\n\n该操作可能修改服务器配置、执行 RCON、恢复备份，或删除实例及其目录内容。确认继续吗？`,
+  )) {
+    throw new Error('已取消高风险 Web 管理操作')
+  }
+  return sendWebCommand<T>(policy, args)
+}
+
+async function sendWebCommand<T>(policy: WebCommandSecurityPolicy, args: Record<string, unknown>) {
+  const command = policy.command
   const payloadArgs = policy.risk === 'high'
-    ? { ...args, riskConfirmationToken: await requestWebRiskConfirmation(policy) }
+    ? { ...args, riskConfirmationToken: await requestWebRiskToken(command) }
     : args
   const response = await fetch(`${getWebApiBaseUrl()}/api/invoke`, {
     method: 'POST',
@@ -165,19 +181,12 @@ async function loadWebCommandSecurityPolicies() {
   return webCommandSecurityPoliciesPromise
 }
 
-async function requestWebRiskConfirmation(policy: WebCommandSecurityPolicy) {
-  const confirmed = window.confirm(
-    `即将执行高风险 Web 管理操作：${policy.label}\n\n该操作可能修改服务器配置、执行 RCON、恢复备份，或删除实例及其目录内容。确认继续吗？`,
-  )
-  if (!confirmed) {
-    throw new Error('已取消高风险 Web 管理操作')
-  }
-
+async function requestWebRiskToken(command: string) {
   const response = await fetch(`${getWebApiBaseUrl()}/api/risk/confirm`, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ command: policy.command }),
+    body: JSON.stringify({ command }),
   })
   const confirmation = await parseWebApiPayload<WebRiskConfirmation>(response, '无法获取 Web 高风险操作确认令牌')
   return confirmation.token
@@ -208,8 +217,7 @@ export const installSteamCmd = (parentPath: string, onEvent: (event: SteamCmdIns
 
 export const listInstances = () => invokeCommand<ServerInstance[]>('list_instances')
 
-export const clearStartupAutoUpdateSkipFlags = (instanceIds: string[]) =>
-  invokeCommand<ServerInstance[]>('clear_startup_auto_update_skip_flags', { instanceIds })
+export const getOfficialServerVersion = () => invokeCommand<string>('get_official_server_version')
 
 export const checkInstancePort = (port: number, portKind: InstancePortKind) =>
   invokeCommand<PortCheckResult>('check_instance_port', { port, portKind })
@@ -222,15 +230,18 @@ export const readServerDirectoryConfig = (path: string) =>
 export const listHostDirectories = (path?: string | null) =>
   invokeCommand<HostDirectoryListing>('list_host_directories', { path: path ?? null })
 
+export const listHostNetworkInterfaces = () =>
+  invokeCommand<HostNetworkInterface[]>('list_host_network_interfaces')
+
 export const getInstanceConfig = (instanceId: string) => invokeCommand<Partial<ServerConfig>>('get_instance_config', { instanceId })
 
 export const getInstanceMods = (instanceId: string) => invokeCommand<ModItem[]>('get_instance_mods', { instanceId })
 
-export const saveInstanceConfig = (instanceId: string, config: ServerConfig, mods: ModItem[]) =>
-  invokeCommand<ServerInstance>('save_instance_config', { instanceId, config, mods })
+export const saveInstanceConfig = (instanceId: string, config: ServerConfig, mods: ModItem[], sourceClientId?: string) =>
+  invokeCommand<ServerInstance>('save_instance_config', { instanceId, config, mods, sourceClientId })
 
-export const applyInstanceConfig = (instanceId: string, config: ServerConfig, mods: ModItem[]) =>
-  invokeCommand<ServerInstance>('apply_instance_config', { instanceId, config, mods })
+export const applyInstanceConfig = (instanceId: string, config: ServerConfig, mods: ModItem[], sourceClientId?: string) =>
+  invokeCommand<ServerInstance>('apply_instance_config', { instanceId, config, mods, sourceClientId })
 
 export const updateInstanceMods = (instanceId: string, mods: ModItem[]) =>
   invokeCommand<ModItem[]>('update_instance_mods', { instanceId, mods })
@@ -251,7 +262,22 @@ export const startInstance = (instanceId: string) => invokeCommand<ServerInstanc
 
 export const deployServerApi = (instanceId: string) => invokeCommand<string>('deploy_server_api', { instanceId })
 
-export const stopInstance = (instanceId: string) => invokeCommand<ServerInstance>('stop_instance', { instanceId })
+export const listApiPluginCatalog = (refresh = false) =>
+  invokeCommand<{ items: ApiPluginResource[]; warning: string | null }>('list_api_plugin_catalog', { refresh })
+
+export const listInstalledApiPlugins = (instanceId: string) =>
+  invokeCommand<{ apiReady: boolean; plugins: InstalledApiPlugin[] }>('list_installed_api_plugins', { instanceId })
+
+export const manageApiPlugin = (instanceId: string, action: ApiPluginAction) =>
+  invokeCommand<string>('manage_api_plugin', { instanceId, action })
+
+// 停止确认框已列明操作对象，每个 Web 请求仍需单独领取一次性令牌。
+export async function stopConfirmedInstance(instanceId: string) {
+  const command = 'stop_instance'
+  const args = { instanceId }
+  if (isTauriRuntime()) return invoke<ServerInstance>(command, args)
+  return sendWebCommand<ServerInstance>(await getWebCommandSecurityPolicy(command), args)
+}
 
 export const restartInstance = (instanceId: string) => invokeCommand<ServerInstance>('restart_instance', { instanceId })
 
@@ -310,6 +336,12 @@ export const exportCluster = async () => {
 }
 
 export const importInstanceConfig = (path: string) => invokeCommand<ImportResult>('import_instance_config', { path })
+
+export const previewProfileImport = (files: ProfileImportFile[]) =>
+  invokeCommand<ProfilePreview[]>('preview_profile_import', { files })
+
+export const importProfiles = (files: ProfileImportFile[], decisions: Record<string, ProfileDecision>) =>
+  invokeCommand<ProfileOutcome[]>('import_profiles', { files, decisions })
 
 export const importInstanceConfigFile = async (file: File) => {
   if (isTauriRuntime()) {

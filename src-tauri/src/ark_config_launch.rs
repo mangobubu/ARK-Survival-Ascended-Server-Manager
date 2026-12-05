@@ -26,6 +26,14 @@ pub fn build_launch_arguments(
         url_component(&session_name)
     );
 
+    let save_directory = text(config, "altSaveDirectoryName", "");
+    if !save_directory.is_empty() {
+        map_url.push_str(&format!(
+            "?AltSaveDirectoryName={}",
+            url_component(&save_directory)
+        ));
+    }
+
     if !server_password.is_empty() {
         map_url.push_str(&format!(
             "?ServerPassword={}",
@@ -212,6 +220,15 @@ pub fn build_launch_arguments(
     }
     args.extend(custom_args);
 
+    if args
+        .iter()
+        .any(|arg| arg.to_ascii_lowercase().starts_with("-mods="))
+        && !args
+            .iter()
+            .any(|arg| arg.to_ascii_lowercase().starts_with("-logcmds="))
+    {
+        args.push("-LogCmds=LogHttp Warning,LogCFCore Log".into());
+    }
     args
 }
 

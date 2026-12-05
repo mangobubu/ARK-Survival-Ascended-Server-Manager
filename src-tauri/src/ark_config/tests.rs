@@ -23,13 +23,36 @@ fn test_instance(path: &Path) -> ServerInstance {
         cluster_id: "Cluster".to_string(),
         description: String::new(),
         pid: None,
+        memory_usage_bytes: None,
         last_started_at: None,
         last_stopped_at: None,
         server_version: String::new(),
         version_state: "未安装".to_string(),
+        server_api_installed: None,
+        server_api_version: None,
         last_error: None,
         skip_auto_update_on_start_once: false,
     }
+}
+
+#[test]
+fn modded_launch_requests_http_errors_and_respects_explicit_log_settings() {
+    let instance = test_instance(Path::new("D:\\ASA"));
+    let args = |custom: &str| {
+        build_launch_arguments(&instance, &json!({ "customLaunchArgs": custom }), &[])
+            .into_iter()
+            .filter(|arg| arg.to_ascii_lowercase().starts_with("-logcmds="))
+            .collect::<Vec<_>>()
+    };
+    assert!(args("").is_empty());
+    assert_eq!(
+        args("-mods=123"),
+        ["-LogCmds=LogHttp Warning,LogCFCore Log"]
+    );
+    assert_eq!(
+        args(r#"-mods=123 -LogCmds="LogHttp Error""#),
+        ["-LogCmds=LogHttp Error"]
+    );
 }
 
 #[test]

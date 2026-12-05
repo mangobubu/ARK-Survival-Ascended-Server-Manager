@@ -161,11 +161,10 @@ export function filterSearchNode(node: ReactNode, query: string): ReactNode {
   if (!isValidElement(node)) return null
 
   const props = node.props as SearchableElementProps
+  if (node.type === Field) {
+    return normalizeSearchText(collectSearchText(node)).includes(query) ? node : null
+  }
   const ownMatches = normalizeSearchText(collectOwnSearchText(node)).includes(query)
-  const wholeMatches = normalizeSearchText(collectSearchText(node)).includes(query)
-
-  if (!wholeMatches) return null
-  if (node.type === Field) return node
   if (node.type === SectionCard && ownMatches) return node
 
   const filteredChildren = filterSearchNode(props.children, query)

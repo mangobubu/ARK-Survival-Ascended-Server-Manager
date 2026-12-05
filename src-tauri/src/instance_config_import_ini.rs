@@ -327,19 +327,15 @@ pub(crate) fn read_text(path: &Path) -> Result<Option<String>, String> {
     }
 }
 
-fn decode_config_bytes(bytes: &[u8]) -> String {
+pub(crate) fn decode_config_bytes(bytes: &[u8]) -> String {
     if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
-        let little = bytes[0] == 0xff;
-        let units = bytes[2..]
-            .chunks_exact(2)
-            .map(|p| {
-                if little {
-                    u16::from_le_bytes([p[0], p[1]])
-                } else {
-                    u16::from_be_bytes([p[0], p[1]])
-                }
-            })
-            .collect::<Vec<_>>();
+        let decode = if bytes[0] == 0xff {
+            u16::from_le_bytes
+        } else {
+            u16::from_be_bytes
+        };
+        let (pairs, _) = bytes[2..].as_chunks::<2>();
+        let units: Vec<_> = pairs.iter().copied().map(decode).collect();
         return String::from_utf16_lossy(&units);
     }
     String::from_utf8_lossy(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes)).into_owned()

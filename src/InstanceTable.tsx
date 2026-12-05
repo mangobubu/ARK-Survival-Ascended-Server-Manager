@@ -1,4 +1,4 @@
-import { type Key, useMemo } from 'react'
+import { lazy, memo, Suspense, type Key, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ApiOutlined,
   AppstoreAddOutlined,
@@ -18,13 +18,19 @@ import { Button, Dropdown, Empty, Progress, Space, Table, Tag, Tooltip } from 'a
 import type { MenuProps } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import {
-  canDeleteInstance,
+  instanceStopAction,
+  isInstanceInactive,
   formatServerVersion,
+  serverApiAction,
   statusMeta,
 } from './appShell'
+import { getOfficialServerVersion } from './backendApi'
 import { getInstanceMapDisplay } from './data'
+import { formatBytes } from './formatBytes'
 import { InstanceJobProgress, isActiveJobProgress } from './jobProgressView'
 import type { GlobalSettings, JobProgress, ServerInstance, ServerStatus } from './types'
+
+const ApiPluginManager = lazy(() => import('./ApiPluginManager'))
 
 interface InstanceTableProps {
   instances: ServerInstance[]
@@ -47,7 +53,7 @@ interface InstanceTableProps {
   onDeleteInstance: (item: ServerInstance) => void
 }
 
-export default function InstanceTable({
+export default memo(function InstanceTable({
   instances,
   language,
   selectedId,
@@ -67,11 +73,43 @@ export default function InstanceTable({
   onOpenRcon,
   onDeleteInstance,
 }: InstanceTableProps) {
+  const hasInstances = instances.length > 0
+  const [pluginInstanceId, setPluginInstanceId] = useState<string | null>(null)
+  const pluginInstance = instances.find(item => item.id === pluginInstanceId && item.serverApiInstalled)
+  const [official, setOfficial] = useState({ version: '', unavailable: false })
+  const versionRequestInFlight = useRef(false)
+  const refreshOfficialVersion = useCallback(async () => {
+    if (versionRequestInFlight.current || !hasInstances) return
+    versionRequestInFlight.current = true
+    try {
+      const version = await getOfficialServerVersion()
+      setOfficial({ version, unavailable: false })
+    } catch {
+      setOfficial((last) => ({ ...last, unavailable: true }))
+    } finally {
+      versionRequestInFlight.current = false
+    }
+  }, [hasInstances])
+
+  useEffect(() => {
+    if (!hasInstances) return
+    void refreshOfficialVersion()
+    const timer = window.setInterval(refreshOfficialVersion, 60_000)
+    return () => window.clearInterval(timer)
+  }, [hasInstances, refreshOfficialVersion])
+
+  const officialLabel = official.version
+    ? official.version + (official.unavailable ? '（缓存）' : '')
+    : (official.unavailable ? '暂不可用' : '查询中')
+  const highlightOfficialVersion = Boolean(official.version) && !official.unavailable
+  const nameCollator = useMemo(() => new Intl.Collator(language, { numeric: true, sensitivity: 'base' }), [language])
+
   const columns: ColumnsType<ServerInstance> = useMemo(() => [
     {
       title: '实例名称',
       dataIndex: 'name',
       width: 112,
+      sorter: (a, b) => nameCollator.compare(a.name, b.name),
       render: (name: string, item) => <div className="instance-name"><span className="instance-node"><span /><span /><span /></span><strong>{name}</strong>{item.id === selectedId && <span className="selected-dot" />}</div>,
     },
     {
@@ -92,15 +130,43 @@ export default function InstanceTable({
       },
     },
     {
-      title: '服务端版本号',
+      title: '服务端版本（本机 / 官方）',
       dataIndex: 'serverVersion',
-      width: 112,
-      render: (_, item) => <span className="mono-text">{formatServerVersion(item.serverVersion, item.versionState)}</span>,
+      width: 158,
+      render: (_, item) => {
+        const installed = formatServerVersion(item.serverVersion, item.versionState)
+        const apiVersion = item.serverApiVersion ? formatServerVersion(item.serverApiVersion) : '版本未识别'
+        return (
+          <div className="mono-text">
+            <div title={`本机：${installed} / 官方：${officialLabel}`}>
+              {installed} / <span className={highlightOfficialVersion ? 'official-server-version' : undefined}>{officialLabel}</span>
+            </div>
+            {item.serverApiInstalled && (
+              <div className="instance-api-version" title={`ASA Server API ${apiVersion}`}>API {apiVersion}</div>
+            )}
+          </div>
+        )
+      },
     },
-    { title: '游戏端口', width: 96, render: (_, item) => <span className="mono-text">{item.gamePort}</span> },
+    {
+      title: '游戏端口',
+      dataIndex: 'gamePort',
+      width: 96,
+      sorter: (a, b) => a.gamePort - b.gamePort,
+      render: (port: number) => <span className="mono-text">{port}</span>,
+    },
+    {
+      title: <span title="服务端游戏进程当前占用的物理内存（工作集）">内存占用</span>,
+      dataIndex: 'memoryUsageBytes',
+      width: 94,
+      sorter: (a, b) => (a.memoryUsageBytes ?? -1) - (b.memoryUsageBytes ?? -1),
+      render: (bytes: ServerInstance['memoryUsageBytes']) => <span className="mono-text">{formatBytes(bytes)}</span>,
+    },
     {
       title: '玩家数 / 上限',
+      dataIndex: 'players',
       width: 108,
+      sorter: (a, b) => a.players - b.players,
       render: (_, item) => <div className="player-cell"><span>{item.players} / {item.maxPlayers}</span><Progress percent={item.maxPlayers > 0 ? item.players / item.maxPlayers * 100 : 0} showInfo={false} size="small" strokeColor="#16cc79" railColor="#152838" /></div>,
     },
     {
@@ -108,22 +174,24 @@ export default function InstanceTable({
       width: 108,
       render: (_, item) => (
         <Space.Compact>
-          <Tooltip title="启动"><Button size="small" type="text" icon={<PlayCircleFilled />} disabled={item.status !== 'stopped' && item.status !== 'error'} onClick={(event) => { event.stopPropagation(); onStartInstance(item) }} /></Tooltip>
-          <Tooltip title="停止"><Button size="small" type="text" icon={<StopFilled />} danger={item.status === 'running'} disabled={item.status === 'stopped' || item.status === 'stopping'} onClick={(event) => { event.stopPropagation(); onStopInstance(item) }} /></Tooltip>
+          <Tooltip title="启动"><Button size="small" type="text" icon={<PlayCircleFilled />} disabled={!isInstanceInactive(item.status)} onClick={(event) => { event.stopPropagation(); onStartInstance(item) }} /></Tooltip>
+          <Tooltip title="停止"><Button size="small" type="text" icon={<StopFilled />} danger={item.status === 'running'} disabled={!instanceStopAction(item.status)} onClick={(event) => { event.stopPropagation(); onStopInstance(item) }} /></Tooltip>
           <Dropdown
             menu={{
               items: [
                 { key: 'install', label: '安装/更新', icon: <CloudDownloadOutlined /> },
-                { key: 'deploy-api', label: '部署 ASA Server API', icon: <ApiOutlined />, disabled: item.status !== 'stopped', title: item.status !== 'stopped' ? '请先停止实例再部署' : undefined },
+                { key: 'deploy-api', label: serverApiAction(item), icon: <ApiOutlined />, disabled: !isInstanceInactive(item.status), title: isInstanceInactive(item.status) ? undefined : `请先停止实例再${serverApiAction(item)}` },
+                ...(item.serverApiInstalled ? [{ key: 'api-plugins', label: 'API 插件管理', icon: <AppstoreAddOutlined /> }] : []),
                 { key: 'backup', label: '创建备份', icon: <DatabaseOutlined /> },
                 { key: 'folder', label: '打开目录', icon: <FolderOpenOutlined /> },
                 { key: 'rcon', label: 'RCON管理', icon: <CodeOutlined /> },
                 { key: 'edit', label: '编辑实例', icon: <EditOutlined /> },
-                { key: 'delete', label: '删除实例', icon: <DeleteOutlined />, danger: true, disabled: !canDeleteInstance(item.status) },
+                { key: 'delete', label: '删除实例', icon: <DeleteOutlined />, danger: true, disabled: !isInstanceInactive(item.status) },
               ],
               onClick: ({ key }) => {
                 if (key === 'install') onInstallInstance(item)
                 if (key === 'deploy-api') onDeployApi(item)
+                if (key === 'api-plugins') setPluginInstanceId(item.id)
                 if (key === 'backup') onCreateBackup(item)
                 if (key === 'folder') onOpenDirectory(item)
                 if (key === 'rcon') onOpenRcon(item)
@@ -139,7 +207,10 @@ export default function InstanceTable({
       ),
     },
   ], [
+    highlightOfficialVersion,
     language,
+    nameCollator,
+    officialLabel,
     onCreateBackup,
     onDeleteInstance,
     onDeployApi,
@@ -168,13 +239,17 @@ export default function InstanceTable({
           <Dropdown menu={batchMenu} disabled={selectedRows.length === 0}>
             <Button size="small" icon={<AppstoreAddOutlined />}>批量操作</Button>
           </Dropdown>
-          <Button size="small" icon={<ReloadOutlined />} onClick={onRefreshStatus}>刷新列表</Button>
+          <Button size="small" icon={<ReloadOutlined />} onClick={() => {
+            void refreshOfficialVersion()
+            onRefreshStatus()
+          }}>刷新列表</Button>
         </Space>
       </div>
       <Table
         rowKey="id"
         columns={columns}
         dataSource={instances}
+        sortDirections={['ascend', 'descend', 'ascend']}
         locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚未创建服务器实例" /> }}
         pagination={false}
         size="small"
@@ -186,10 +261,21 @@ export default function InstanceTable({
           rowExpandable: (item) => isActiveJobProgress(jobProgress[item.id]),
           showExpandColumn: false,
         }}
-        rowSelection={{ selectedRowKeys: selectedRows, onChange: onSelectedRowsChange, columnWidth: 36 }}
-        onRow={(item) => ({ onClick: () => onSelectInstance(item.id) })}
+        rowSelection={{
+          selectedRowKeys: selectedRows,
+          onChange: onSelectedRowsChange,
+          columnWidth: 36,
+          onCell: () => ({ onClick: (event) => event.stopPropagation() }),
+        }}
+        onRow={(item) => ({
+          'data-status': item.status,
+          onClick: () => onSelectInstance(item.id),
+        })}
         rowClassName={(item) => item.id === selectedId ? 'selected-instance-row' : ''}
       />
+      {pluginInstance && <Suspense fallback={null}>
+        <ApiPluginManager key={pluginInstance.id} instance={pluginInstance} onClose={() => setPluginInstanceId(null)} />
+      </Suspense>}
     </section>
   )
-}
+})

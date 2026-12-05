@@ -50,6 +50,14 @@ pub(crate) fn normalize_required_rcon_config(mut config: Value) -> Result<Value,
     if admin_password.trim().is_empty() {
         return Err("管理员密码不能为空，RCON 必须启用并设置密码".to_string());
     }
+    if let Some(name) = config_map
+        .get("altSaveDirectoryName")
+        .and_then(Value::as_str)
+        && !name.trim().is_empty()
+        && !crate::ark_config_values::is_directory_name(name.trim())
+    {
+        return Err("自定义存档目录名必须是单个文件夹名".into());
+    }
     config_map.insert("rconEnabled".to_string(), json!(true));
     Ok(config)
 }

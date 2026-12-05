@@ -3,7 +3,9 @@ use crate::{
     command_events::emit_instance_log,
     models::{ServerInstance, ServerStatus},
     rcon,
-    rcon_players::{RconPlayer, parse_list_players, parse_list_players_count},
+    rcon_players::{RconPlayer, parse_list_players},
+    server_log_events::emit_player_event,
+    server_player_events::{PlayerServerEvent, PlayerServerEventKind},
 };
 use serde_json::Value;
 use std::time::Duration;
@@ -11,11 +13,6 @@ use tauri::AppHandle;
 use tokio::time::timeout;
 
 const PLAYER_COUNT_POLL_TIMEOUT: Duration = Duration::from_secs(4);
-
-pub(crate) struct ReadinessProbe {
-    pub(crate) method: String,
-    pub(crate) players: u32,
-}
 
 pub(crate) async fn execute_rcon_command(
     app: &AppHandle,
@@ -82,7 +79,13 @@ pub(crate) async fn refresh_instance_players(
 ) -> Result<ServerInstance, String> {
     if matches!(instance.status, ServerStatus::Stopped | ServerStatus::Error) {
         let left_players = runtime.clear_online_players(&instance.id)?;
-        emit_player_left_logs(app, runtime, &instance.name, &left_players);
+        emit_player_logs(
+            app,
+            runtime,
+            &instance.name,
+            left_players,
+            PlayerServerEventKind::Left,
+        );
         return if instance.players == 0 {
             Ok(instance)
         } else {
@@ -90,10 +93,7 @@ pub(crate) async fn refresh_instance_players(
         };
     }
 
-    if !matches!(
-        instance.status,
-        ServerStatus::Running | ServerStatus::Starting
-    ) {
+    if instance.status != ServerStatus::Running {
         return Ok(instance);
     }
 
@@ -121,43 +121,24 @@ pub(crate) async fn refresh_instance_players(
             let players = parse_list_players(&response);
             let player_count = players.len() as u32;
             let changes = runtime.reconcile_online_players(&instance.id, players)?;
-            emit_player_join_logs(app, runtime, &instance.name, &changes.joined);
-            emit_player_left_logs(app, runtime, &instance.name, &changes.left);
+            emit_player_logs(
+                app,
+                runtime,
+                &instance.name,
+                changes.joined,
+                PlayerServerEventKind::Joined,
+            );
+            emit_player_logs(
+                app,
+                runtime,
+                &instance.name,
+                changes.left,
+                PlayerServerEventKind::Left,
+            );
             runtime.update_instance_players(&instance.id, player_count)
         }
         Ok(Err(_)) | Err(_) => Ok(instance),
     }
-}
-
-pub(crate) async fn probe_server_readiness(
-    instance: &ServerInstance,
-    config: &Value,
-) -> Result<ReadinessProbe, String> {
-    let rcon_enabled = bool_from_config(config, "rconEnabled", true);
-    let admin_password = config
-        .get("adminPassword")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim();
-    if !rcon_enabled {
-        return Err("RCON 未启用，无法判定服务端运行状态".to_string());
-    }
-    if admin_password.is_empty() {
-        return Err("管理员密码为空，无法执行 RCON 启动探测".to_string());
-    }
-
-    let rcon_port = u16_from_config(config, "rconPort", instance.rcon_port);
-    let response = rcon::execute("127.0.0.1", rcon_port, admin_password, "ListPlayers")
-        .await
-        .map_err(|error| format!("RCON 未就绪：{error}"))?;
-    Ok(ReadinessProbe {
-        method: format!("RCON ListPlayers 127.0.0.1:{rcon_port}"),
-        players: parse_list_players_count(&response),
-    })
-}
-
-fn bool_from_config(config: &Value, key: &str, fallback: bool) -> bool {
-    config.get(key).and_then(Value::as_bool).unwrap_or(fallback)
 }
 
 fn u16_from_config(config: &Value, key: &str, fallback: u16) -> u16 {
@@ -168,37 +149,16 @@ fn u16_from_config(config: &Value, key: &str, fallback: u16) -> u16 {
         .unwrap_or(fallback)
 }
 
-fn emit_player_join_logs(
+fn emit_player_logs(
     app: &AppHandle,
     runtime: &AppRuntime,
     instance_name: &str,
-    players: &[RconPlayer],
+    players: Vec<RconPlayer>,
+    kind: PlayerServerEventKind,
 ) {
     for player in players {
-        let _ = emit_instance_log(
-            app,
-            runtime,
-            instance_name,
-            "success",
-            &format!("{} 加入了服务器", player.name),
-        );
-    }
-}
-
-fn emit_player_left_logs(
-    app: &AppHandle,
-    runtime: &AppRuntime,
-    instance_name: &str,
-    players: &[RconPlayer],
-) {
-    for player in players {
-        let _ = emit_instance_log(
-            app,
-            runtime,
-            instance_name,
-            "info",
-            &format!("{} 退出了服务器", player.name),
-        );
+        let event = PlayerServerEvent { player, kind };
+        let _ = emit_player_event(app, runtime, instance_name, &event);
     }
 }
 

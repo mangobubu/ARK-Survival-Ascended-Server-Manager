@@ -13,10 +13,14 @@ use std::{
 };
 
 mod ini_migration;
+#[cfg(windows)]
+mod instance_memory;
+mod profile_import;
 
-fn test_runtime(data_dir: &Path) -> AppRuntime {
+pub(crate) fn test_runtime(data_dir: &Path) -> AppRuntime {
     AppRuntime {
         data_dir: Arc::new(data_dir.to_path_buf()),
+        api_versions: Arc::default(),
         data: Arc::new(Mutex::new(ManagerData::default())),
         processes: Arc::new(Mutex::new(HashMap::new())),
         configuration_operation: Arc::new(Mutex::new(false)),
@@ -26,7 +30,7 @@ fn test_runtime(data_dir: &Path) -> AppRuntime {
     }
 }
 
-fn test_instance(id: &str, status: ServerStatus) -> ServerInstance {
+pub(crate) fn test_instance(id: &str, status: ServerStatus) -> ServerInstance {
     ServerInstance {
         id: id.to_string(),
         name: format!("实例-{id}"),
@@ -42,10 +46,13 @@ fn test_instance(id: &str, status: ServerStatus) -> ServerInstance {
         cluster_id: "cluster".to_string(),
         description: String::new(),
         pid: Some(12_345),
+        memory_usage_bytes: None,
         last_started_at: None,
         last_stopped_at: None,
         server_version: String::new(),
         version_state: "已安装/已更新".to_string(),
+        server_api_installed: None,
+        server_api_version: None,
         last_error: Some("旧错误".to_string()),
         skip_auto_update_on_start_once: false,
     }
@@ -108,7 +115,7 @@ fn 启动时恢复中断的安装更新状态() {
     assert_eq!(instance.pid, None);
     assert_eq!(instance.players, 0);
     assert_eq!(instance.last_error, None);
-    assert!(instance.skip_auto_update_on_start_once);
+    assert!(!instance.skip_auto_update_on_start_once);
     assert!(instance.last_stopped_at.is_some());
     assert!(!recover_stale_update_statuses(&mut data));
     assert_eq!(data.logs.len(), 2);
@@ -131,7 +138,7 @@ fn 更新失败只在应用日志写一条摘要并为实例保留详情() {
     let summary = "服务端安装/更新失败";
     let reason = "SteamCMD 不存在";
     let [application, console] = runtime
-        .add_update_status_logs("ASA-01", "error", summary, Some(reason))
+        .add_instance_status_logs("ASA-01", "error", summary, Some(reason))
         .expect("记录更新结果");
 
     assert_eq!(application.source, LogSource::Application);

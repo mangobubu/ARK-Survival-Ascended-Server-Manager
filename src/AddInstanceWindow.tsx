@@ -83,6 +83,14 @@ function readTextParam(params: URLSearchParams, name: string, fallback: string) 
   return params.get(name) ?? fallback
 }
 
+function selectPreviewValues(values: AddInstanceFormValues) {
+  return {
+    name: values.name, map: values.map, mode: values.mode, maxPlayers: values.maxPlayers,
+    gamePort: values.gamePort, rconPort: values.rconPort, installPath: values.installPath,
+    serverPassword: Boolean(values.serverPassword), autoInstall: values.autoInstall,
+  }
+}
+
 export default function AddInstanceWindow({ initialParams, onCreated, onClose }: AddInstanceWindowProps = {}) {
   const [form] = Form.useForm<AddInstanceFormValues>()
   const [messageApi, contextHolder] = message.useMessage()
@@ -127,7 +135,7 @@ export default function AddInstanceWindow({ initialParams, onCreated, onClose }:
     description: '',
   }), [defaultName, params, serverRoot])
 
-  const watchedValues = Form.useWatch([], form) ?? initialValues
+  const watchedValues = Form.useWatch(selectPreviewValues, form) ?? initialValues
   const mapLabel = mapSelectionLabel(watchedValues.map).trim()
   const requiredMapMod = serverMapsByCode.get(watchedValues.map?.code.trim() ?? '')?.requiredMod
   const customMapHint = watchedValues.map && watchedValues.map.kind !== 'official'

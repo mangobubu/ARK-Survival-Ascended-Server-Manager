@@ -13,7 +13,7 @@ export const RCON_COMMANDS: RconCommandDoc[] = [
     command: 'ListPlayers',
     signature: 'ListPlayers',
     insertText: 'ListPlayers',
-    description: '列出当前在线玩家及其玩家 ID，用于确认服务器在线与玩家列表。',
+    description: '列出当前在线玩家及其玩家 ID，也可用来检查 RCON 连接。',
     example: 'ListPlayers',
     category: '状态查询',
   },

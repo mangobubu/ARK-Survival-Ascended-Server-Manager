@@ -103,6 +103,17 @@ pub(crate) fn url_component(value: &str) -> String {
         .replace('"', "%22")
 }
 
+pub(crate) fn is_directory_name(value: &str) -> bool {
+    use std::path::{Component, Path};
+    !value.is_empty()
+        && !value.contains(['/', '\\', ':', '?', '"', '*', '|', '<', '>'])
+        && !value.chars().any(char::is_control)
+        && matches!(
+            Path::new(value).components().collect::<Vec<_>>().as_slice(),
+            [Component::Normal(_)]
+        )
+}
+
 pub(crate) fn discard_legacy_config_fields(config: &mut Value) {
     if let Some(fields) = config.as_object_mut() {
         fields.remove("queryPort");
@@ -110,11 +121,50 @@ pub(crate) fn discard_legacy_config_fields(config: &mut Value) {
     }
 }
 
+/// 保留参数的原文与传给 Windows 进程的值，迁移时可原样留下未托管的参数。
+pub(crate) fn launch_arg_tokens(value: &str) -> Vec<(&str, String)> {
+    let mut args = Vec::new();
+    let mut start = None;
+    let mut decoded = String::new();
+    let mut quoted = false;
+    let mut backslashes = 0usize;
+    for (i, ch) in value
+        .char_indices()
+        .chain(std::iter::once((value.len(), ' ')))
+    {
+        if ch.is_whitespace() && (!quoted || i == value.len()) {
+            if let Some(begin) = start.take() {
+                decoded.extend(std::iter::repeat_n('\\', backslashes));
+                args.push((&value[begin..i], std::mem::take(&mut decoded)));
+            }
+            backslashes = 0;
+            continue;
+        }
+        start.get_or_insert(i);
+        if ch == '\\' {
+            backslashes += 1;
+            continue;
+        }
+        if ch == '"' {
+            decoded.extend(std::iter::repeat_n('\\', backslashes / 2));
+            if backslashes.is_multiple_of(2) {
+                quoted = !quoted;
+            } else {
+                decoded.push('"');
+            }
+        } else {
+            decoded.extend(std::iter::repeat_n('\\', backslashes));
+            decoded.push(ch);
+        }
+        backslashes = 0;
+    }
+    args
+}
+
 pub(crate) fn split_custom_args(value: &str) -> Vec<String> {
-    value
-        .split_whitespace()
-        .filter(|part| !part.trim().is_empty())
-        .map(|part| part.trim().to_string())
+    launch_arg_tokens(value)
+        .into_iter()
+        .map(|(_, arg)| arg)
         .collect()
 }
 
@@ -122,6 +172,24 @@ pub(crate) fn split_custom_args(value: &str) -> Vec<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn 导入额外启动参数保留带空格的目录和引号() {
+        let raw = r#"-Dir="D:\ASA Files" -Hint="say \"hi\"" -mods=20,10"#;
+        let tokens = launch_arg_tokens(raw);
+        assert_eq!(
+            tokens[0],
+            (r#"-Dir="D:\ASA Files""#, r"-Dir=D:\ASA Files".into())
+        );
+        assert_eq!(
+            tokens[1],
+            (r#"-Hint="say \"hi\"""#, r#"-Hint=say "hi""#.into())
+        );
+        assert_eq!(
+            split_custom_args(&tokens.iter().map(|(s, _)| *s).collect::<Vec<_>>().join(" ")),
+            [r"-Dir=D:\ASA Files", r#"-Hint=say "hi""#, "-mods=20,10"]
+        );
+    }
 
     #[test]
     fn 自定义_ini_仅追加安全赋值并跳过托管键冲突() {

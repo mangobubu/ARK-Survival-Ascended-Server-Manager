@@ -3,7 +3,6 @@ use crate::{
     ark_config,
     command_events::{InstanceLogEmitter, emit_instance_log},
     models::{ModItem, ServerInstance},
-    server_version::with_current_server_version,
     sync_events::{INSTANCE_CONFIG_CHANGED_EVENT, INSTANCES_CHANGED_EVENT},
     window_controls, windows_firewall,
 };
@@ -53,6 +52,7 @@ pub(crate) fn save_config_for_runtime(
     instance_id: &str,
     config: Value,
     mods: Vec<ModItem>,
+    source_client_id: Option<&str>,
     emit_log: InstanceLogEmitter,
 ) -> Result<ServerInstance, String> {
     let (instance, applied) = write_instance_config(runtime, instance_id, config, mods)?;
@@ -83,7 +83,7 @@ pub(crate) fn save_config_for_runtime(
             ),
         );
     }
-    publish_instance_config_changed(app, runtime, instance_id)?;
+    publish_instance_config_changed(app, runtime, instance_id, source_client_id)?;
     publish_instances_changed(app);
     Ok(instance)
 }
@@ -94,10 +94,19 @@ pub(crate) fn save_config_with_operation_for_runtime(
     instance_id: &str,
     config: Value,
     mods: Vec<ModItem>,
+    source_client_id: Option<String>,
 ) -> Result<ServerInstance, String> {
     let _configuration_operation = runtime.begin_configuration_operation()?;
     let _operation = runtime.begin_lifecycle_operation(instance_id)?;
-    save_config_for_runtime(app, runtime, instance_id, config, mods, emit_instance_log)
+    save_config_for_runtime(
+        app,
+        runtime,
+        instance_id,
+        config,
+        mods,
+        source_client_id.as_deref(),
+        emit_instance_log,
+    )
 }
 
 pub(crate) fn update_instance_mods_for_runtime(
@@ -109,7 +118,7 @@ pub(crate) fn update_instance_mods_for_runtime(
     validate_mods(&mods)?;
     let config = runtime.get_config(instance_id)?;
     runtime.save_config_and_mods(instance_id, config, mods.clone())?;
-    publish_instance_config_changed(app, runtime, instance_id)?;
+    publish_instance_config_changed(app, runtime, instance_id, None)?;
     publish_instances_changed(app);
     Ok(mods)
 }
@@ -162,9 +171,17 @@ pub fn save_instance_config(
     instance_id: String,
     config: Value,
     mods: Vec<ModItem>,
+    source_client_id: Option<String>,
 ) -> Result<ServerInstance, String> {
-    save_config_with_operation_for_runtime(&app, runtime.inner(), &instance_id, config, mods)
-        .map(with_current_server_version)
+    save_config_with_operation_for_runtime(
+        &app,
+        runtime.inner(),
+        &instance_id,
+        config,
+        mods,
+        source_client_id,
+    )
+    .map(|instance| runtime.with_instance_details(instance))
 }
 
 #[tauri::command]
@@ -186,8 +203,9 @@ fn publish_instance_config_changed(
     app: &AppHandle,
     runtime: &AppRuntime,
     instance_id: &str,
+    source_client_id: Option<&str>,
 ) -> Result<(), String> {
-    let instance = with_current_server_version(runtime.get_instance(instance_id)?);
+    let instance = runtime.with_instance_details(runtime.get_instance(instance_id)?);
     let config = runtime.get_config(instance_id)?;
     let mods = runtime.get_mods(instance_id)?;
     publish_sync_event(
@@ -195,6 +213,7 @@ fn publish_instance_config_changed(
         INSTANCE_CONFIG_CHANGED_EVENT,
         json!({
             "instanceId": instance_id,
+            "sourceClientId": source_client_id,
             "instance": instance,
             "config": config,
             "mods": mods,

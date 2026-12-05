@@ -31,11 +31,17 @@ pub struct ServerInstance {
     pub cluster_id: String,
     pub description: String,
     pub pid: Option<u32>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub memory_usage_bytes: Option<u64>,
     pub last_started_at: Option<String>,
     pub last_stopped_at: Option<String>,
     #[serde(default)]
     pub server_version: String,
     pub version_state: String,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub server_api_installed: Option<bool>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub server_api_version: Option<String>,
     pub last_error: Option<String>,
     #[serde(default)]
     pub skip_auto_update_on_start_once: bool,

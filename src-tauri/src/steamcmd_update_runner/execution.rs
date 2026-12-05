@@ -155,7 +155,7 @@ pub(super) async fn run_steamcmd_update(
             None,
             transfer,
         )?;
-        if ark_config::server_executable(instance).is_none() {
+        if !ark_config::asa_server_executable(install_path).is_file() {
             return Err(tail_detail(
                 &output_tail,
                 "SteamCMD 执行完成，但未找到 ASA 服务端可执行文件",

@@ -47,20 +47,27 @@ fn version_from_disposition(value: &str) -> Option<String> {
             .eq_ignore_ascii_case("filename")
             .then(|| value.trim().trim_matches('"'))
     })?;
+    version_from_filename(filename)
+}
+
+pub(super) fn version_from_filename(filename: &str) -> Option<String> {
     let stem = filename.to_ascii_lowercase();
     let version = stem
         .strip_prefix("asaapi")?
         .strip_suffix(".zip")?
         .trim_start_matches(['_', '-', ' '])
         .trim_start_matches('v');
-    (version.len() <= 64
+    valid_version(version).then(|| version.to_owned())
+}
+
+pub(super) fn valid_version(version: &str) -> bool {
+    version.len() <= 64
         && version.starts_with(|c: char| c.is_ascii_digit())
         && version.ends_with(|c: char| c.is_ascii_alphanumeric())
         && !version.contains("..")
         && version
             .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b".-_".contains(&c)))
-    .then(|| version.to_owned())
+            .all(|c| c.is_ascii_alphanumeric() || b".-_".contains(&c))
 }
 
 pub(super) async fn latest(client: &Client, url: &str) -> Result<Release, String> {

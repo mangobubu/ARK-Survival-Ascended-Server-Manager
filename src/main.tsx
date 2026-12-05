@@ -4,7 +4,6 @@ import { setTheme as setTauriAppTheme } from '@tauri-apps/api/app'
 import { ConfigProvider, theme } from 'antd'
 import enUS from 'antd/locale/en_US'
 import zhCN from 'antd/locale/zh_CN'
-import { getSettings } from './backendApi'
 import { loadGlobalSettings, loadGlobalSettingsFromBackend, subscribeGlobalSettings } from './globalSettings'
 import { isTauriRuntime } from './runtime'
 import { resolveThemeMode, systemPrefersDark, themeMetaColor } from './themePreference'
@@ -48,6 +47,7 @@ function RouteLoading({ text = '正在加载界面...' }: { text?: string }) {
 
 function Root() {
   const [settings, setSettings] = useState<GlobalSettings>(loadGlobalSettings)
+  const [settingsReady, setSettingsReady] = useState(false)
   const [systemDark, setSystemDark] = useState(systemPrefersDark)
   const [webAuthenticated, setWebAuthenticated] = useState(() => isTauriRuntime())
   const [checkingWebAuth, setCheckingWebAuth] = useState(!isTauriRuntime())
@@ -56,12 +56,19 @@ function Root() {
 
   useEffect(() => {
     if (!isTauriRuntime() && (!webAuthenticated || checkingWebAuth)) return
-    const unsubscribe = subscribeGlobalSettings(setSettings)
-    void loadGlobalSettingsFromBackend().then(setSettings).catch((error) => {
-      console.error('加载全局设置失败', error)
-    })
-    return unsubscribe
+    return subscribeGlobalSettings(setSettings)
   }, [checkingWebAuth, webAuthenticated])
+
+  useEffect(() => {
+    if (needsWebLogin || settingsReady) return
+    let active = true
+    void loadGlobalSettingsFromBackend().then(loaded => {
+      if (active) setSettings(loaded)
+    }).catch(error => console.error('加载全局设置失败', error)).finally(() => {
+      if (active) setSettingsReady(true)
+    })
+    return () => { active = false }
+  }, [needsWebLogin, settingsReady])
 
   useEffect(() => {
     const media = window.matchMedia?.('(prefers-color-scheme: dark)')
@@ -92,9 +99,12 @@ function Root() {
   useEffect(() => {
     if (isTauriRuntime()) return
     let disposed = false
-    void getSettings()
-      .then(() => {
-        if (!disposed) setWebAuthenticated(true)
+    void loadGlobalSettingsFromBackend()
+      .then(loaded => {
+        if (disposed) return
+        setSettings(loaded)
+        setSettingsReady(true)
+        setWebAuthenticated(true)
       })
       .catch((error) => {
         console.error('Web 登录状态已失效', error)
@@ -179,7 +189,7 @@ function Root() {
           ) : isRconWindow ? (
             <RconWindow />
           ) : (
-            <App />
+            <App globalSettings={settings} settingsReady={settingsReady} onSettingsChange={setSettings} />
           )}
         </Suspense>
       )}

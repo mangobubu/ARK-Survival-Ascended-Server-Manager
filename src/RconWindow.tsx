@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ClearOutlined,
   CodeOutlined,
@@ -7,7 +7,9 @@ import {
 } from '@ant-design/icons'
 import { Button, Empty, Flex, Input, message, Space, Tag, Typography } from 'antd'
 import { executeRconCommand, listInstances } from './backendApi'
+import LogCopyButton from './LogCopyButton'
 import { RCON_COMMANDS, normalizeRconInput, type RconCommandDoc } from './rconCommands'
+import { INSTANCE_STATUS_EVENT, subscribeBackendEvent } from './syncEvents'
 import type { ServerInstance, ServerStatus } from './types'
 
 const { Text } = Typography
@@ -68,6 +70,77 @@ function commandToneColor(tone?: RconCommandDoc['tone']) {
   return 'blue'
 }
 
+const RconLogPanel = memo(function RconLogPanel({ logs }: { logs: RconLogLine[] }) {
+  const logEndRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    logEndRef.current?.scrollIntoView({ block: 'end' })
+  }, [logs])
+
+  return (
+    <section className="rcon-panel rcon-log-panel">
+      <div className="rcon-panel__title">
+        <span><ThunderboltOutlined /> RCON日志</span>
+        <small>{logs.length}</small>
+      </div>
+      <LogCopyButton
+        logName="RCON 日志"
+        disabled={logs.length === 0}
+        getText={() => logs.map((line) => `[${line.time}] ${logKindLabel(line.kind)} ${line.message}`).join('\n')}
+      />
+      <div className="rcon-log themed-scrollbar">
+        {logs.length === 0 ? (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无 RCON 日志" />
+        ) : logs.map((line) => (
+          <div className={`rcon-log-line rcon-log-line--${line.kind}`} key={line.id}>
+            <span>[{line.time}]</span>
+            <b>{logKindLabel(line.kind)}</b>
+            <pre>{line.message}</pre>
+          </div>
+        ))}
+        <div ref={logEndRef} />
+      </div>
+    </section>
+  )
+})
+
+const RconCommandCatalog = memo(function RconCommandCatalog({ insertCommand }: { insertCommand: (item: RconCommandDoc) => void }) {
+  const groupedCommands = useMemo(() => categoryOrder.map((category) => ({
+    category,
+    items: RCON_COMMANDS.filter((item) => item.category === category),
+  })), [])
+
+  return (
+    <aside className="rcon-panel rcon-docs">
+      <div className="rcon-panel__title">
+        <span>ASA RCON命令说明</span>
+        <small>常用</small>
+      </div>
+      <div className="rcon-docs__content themed-scrollbar">
+        <div className="rcon-docs__note">
+          <b>输入技巧：</b>在左侧输入框键入 <code>/</code> 会列出命令；点击右侧命令卡片也会自动填入输入框。
+        </div>
+        {groupedCommands.map((group) => (
+          <section className="rcon-doc-group" key={group.category}>
+            <h4>{group.category}</h4>
+            <div className="rcon-doc-list">
+              {group.items.map((item) => (
+                <button type="button" className="rcon-doc-item" key={item.command} onClick={() => insertCommand(item)}>
+                  <div>
+                    <strong>{item.signature}</strong>
+                    <Tag color={commandToneColor(item.tone)}>{item.category}</Tag>
+                  </div>
+                  <p>{item.description}</p>
+                  <code>{item.example}</code>
+                </button>
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
+    </aside>
+  )
+})
+
 export default function RconWindow({ instanceId: propInstanceId, name: propName, rconPort: propRconPort }: RconWindowProps = {}) {
   const params = useMemo(() => new URLSearchParams(window.location.search), [])
   const instanceId = propInstanceId ?? params.get('instanceId') ?? ''
@@ -83,7 +156,6 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(0)
   const [logs, setLogs] = useState<RconLogLine[]>([])
   const logIdRef = useRef(1)
-  const logEndRef = useRef<HTMLDivElement>(null)
   const connectionProbeStartedRef = useRef(false)
   const [messageApi, contextHolder] = message.useMessage()
 
@@ -125,11 +197,18 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
   useEffect(() => {
     let alive = true
     if (!instanceId) return undefined
+    let latestStatus: ServerInstance | null = null
+    const unsubscribe = subscribeBackendEvent(INSTANCE_STATUS_EVENT, (updated) => {
+      if (alive && updated.id === instanceId) {
+        latestStatus = updated
+        setInstance(updated)
+      }
+    })
 
     void listInstances()
       .then((items) => {
         if (!alive) return
-        const found = items.find((item) => item.id === instanceId) ?? null
+        const found = latestStatus ?? items.find((item) => item.id === instanceId) ?? null
         setInstance(found)
         if (found) {
           setInstanceName(found.name)
@@ -147,12 +226,9 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
 
     return () => {
       alive = false
+      unsubscribe()
     }
   }, [appendLog, instanceId, probeRconConnection])
-
-  useEffect(() => {
-    logEndRef.current?.scrollIntoView({ block: 'end' })
-  }, [logs])
 
   const suggestionQuery = commandText.startsWith('/') ? commandText.slice(1).trimStart().toLowerCase() : ''
   const inputDisabled = connectionStatus !== 'ready'
@@ -171,11 +247,6 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
   useEffect(() => {
     setActiveSuggestionIndex(0)
   }, [suggestionQuery])
-
-  const groupedCommands = useMemo(() => categoryOrder.map((category) => ({
-    category,
-    items: RCON_COMMANDS.filter((item) => item.category === category),
-  })), [])
 
   const insertCommand = useCallback((item: RconCommandDoc) => {
     if (inputDisabled) {
@@ -273,24 +344,7 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
 
       <main className="rcon-layout">
         <section className="rcon-left">
-          <section className="rcon-panel rcon-log-panel">
-            <div className="rcon-panel__title">
-              <span><ThunderboltOutlined /> RCON日志</span>
-              <small>{logs.length}</small>
-            </div>
-            <div className="rcon-log themed-scrollbar">
-              {logs.length === 0 ? (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无 RCON 日志" />
-              ) : logs.map((line) => (
-                <div className={`rcon-log-line rcon-log-line--${line.kind}`} key={line.id}>
-                  <span>[{line.time}]</span>
-                  <b>{logKindLabel(line.kind)}</b>
-                  <pre>{line.message}</pre>
-                </div>
-              ))}
-              <div ref={logEndRef} />
-            </div>
-          </section>
+          <RconLogPanel logs={logs} />
 
           <section className="rcon-panel rcon-command-panel">
             <div className="rcon-panel__title">
@@ -337,34 +391,7 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
           </section>
         </section>
 
-        <aside className="rcon-panel rcon-docs">
-          <div className="rcon-panel__title">
-            <span>ASA RCON命令说明</span>
-            <small>常用</small>
-          </div>
-          <div className="rcon-docs__content themed-scrollbar">
-            <div className="rcon-docs__note">
-              <b>输入技巧：</b>在左侧输入框键入 <code>/</code> 会列出命令；点击右侧命令卡片也会自动填入输入框。
-            </div>
-            {groupedCommands.map((group) => (
-              <section className="rcon-doc-group" key={group.category}>
-                <h4>{group.category}</h4>
-                <div className="rcon-doc-list">
-                  {group.items.map((item) => (
-                    <button type="button" className="rcon-doc-item" key={item.command} onClick={() => insertCommand(item)}>
-                      <div>
-                        <strong>{item.signature}</strong>
-                        <Tag color={commandToneColor(item.tone)}>{item.category}</Tag>
-                      </div>
-                      <p>{item.description}</p>
-                      <code>{item.example}</code>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            ))}
-          </div>
-        </aside>
+        <RconCommandCatalog insertCommand={insertCommand} />
       </main>
     </Flex>
   )

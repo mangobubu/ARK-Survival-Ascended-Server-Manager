@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WindowsPerformanceRecorder Version="1.0">
+  <Profiles>
+    <EventCollector Id="Collector" Name="ASA Mod Network">
+      <BufferSize Value="64"/>
+      <Buffers Value="64"/>
+    </EventCollector>
+    <EventProvider Id="Dns" Name="1c95126e-7eea-49a9-a3fe-a378b03ddb4d" ProcessExeFilter="ArkAscendedServer.exe">
+      <EventFilters FilterIn="true"><EventId Value="3008"/></EventFilters>
+    </EventProvider>
+    <EventProvider Id="Sockets" Name="e53c6823-7bb8-44bb-90dc-3f86090d48a6" ProcessExeFilter="ArkAscendedServer.exe">
+      <EventFilters FilterIn="true">
+        <EventId Value="4"/><EventId Value="5"/><EventId Value="6"/>
+        <EventId Value="9"/><EventId Value="11"/>
+        <EventId Value="1017"/><EventId Value="1018"/>
+        <EventId Value="1020"/><EventId Value="1021"/>
+      </EventFilters>
+    </EventProvider>
+    <EventProvider Id="WinHttp" Name="7d44233d-3055-4b9c-ba64-0d47ca40a232" ProcessExeFilter="ArkAscendedServer.exe">
+      <EventFilters FilterIn="true"><EventId Value="11"/><EventId Value="14"/><EventId Value="1052"/></EventFilters>
+    </EventProvider>
+    <EventProvider Id="Tls" Name="1f678132-5938-4686-9fdc-c8ff68f15c85" ProcessExeFilter="ArkAscendedServer.exe">
+      <EventFilters FilterIn="true"><EventId Value="36887"/><EventId Value="36888"/></EventFilters>
+    </EventProvider>
+    <Profile Id="AsaModNetwork.Verbose.Memory" Name="AsaModNetwork" Description="ASA startup DNS and transport status" LoggingMode="Memory" DetailLevel="Verbose">
+      <Collectors>
+        <EventCollectorId Value="Collector">
+          <EventProviders>
+            <EventProviderId Value="Dns"/><EventProviderId Value="Sockets"/>
+            <EventProviderId Value="WinHttp"/><EventProviderId Value="Tls"/>
+          </EventProviders>
+        </EventCollectorId>
+      </Collectors>
+    </Profile>
+  </Profiles>
+</WindowsPerformanceRecorder>
