@@ -56,6 +56,7 @@ async fn disappeared_instance_drains_last_bytes_and_one_manager_owns_the_checkpo
         capture_console: true,
         cursors: Default::default(),
         recent_lines: Default::default(),
+        recent_activity: Default::default(),
     };
     runtime
         .save_server_session(&instance.id, instance.pid, ServerStatus::Running, &session)
@@ -68,7 +69,7 @@ async fn disappeared_instance_drains_last_bytes_and_one_manager_owns_the_checkpo
         panic!("进程应已退出")
     };
     InstanceLogReader::new(&runtime, &instance, saved)
-        .poll(&runtime, &instance.id, true, |_| {})
+        .drain(&runtime, &instance.id, |_| {})
         .await;
     assert!(
         runtime
@@ -137,6 +138,7 @@ async fn upgrade_resumes_same_pid_console_split_line_players_and_exit_code() {
         capture_console: true,
         cursors: Default::default(),
         recent_lines: Default::default(),
+        recent_activity: Default::default(),
     };
     runtime.upsert_instance(instance.clone()).unwrap();
     runtime

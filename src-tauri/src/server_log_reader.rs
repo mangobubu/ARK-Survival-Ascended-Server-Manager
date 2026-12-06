@@ -1,13 +1,15 @@
+mod activity;
 mod file_tail;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use activity::RecentActivity;
 pub(crate) use file_tail::{InstanceLogReader, LogFileCursors, open_console_output};
 
 use crate::{
     app_logs::{push_instance_status_logs, push_log_line},
     app_state::{AppRuntime, current_timestamp_text},
-    models::{LogLine, LogSource, ServerStatus},
+    models::{LogLine, LogSource, ServerLogKind, ServerStatus},
     server_log::{classify_server_log_level, should_skip_duplicate_server_log},
     server_player_events::parse_player_server_event,
     server_version::parse_asa_server_version,
@@ -44,7 +46,7 @@ struct LogReader<'a> {
     id: &'a str,
     started_at: SystemTime,
     source: LogDirectory,
-    finished: bool,
+    allow_untracked: bool,
 }
 
 #[derive(Default)]
@@ -68,16 +70,8 @@ impl LogBatch {
     }
 }
 
-impl LogReader<'_> {
-    // 原始日志、由日志确认的状态和字节位置同一次写盘。安装器在任意一批之间退出均可续读。
-    fn commit(
-        &self,
-        path: &Path,
-        cursor: &mut FileCursor,
-        bytes: &[u8],
-        eof: bool,
-    ) -> Result<LogBatch, String> {
-        let mut next = cursor.clone();
+impl FileCursor {
+    fn read_lines(&mut self, bytes: &[u8], eof: bool) -> Vec<String> {
         let mut lines = Vec::new();
         let mut flush = |pending: &mut Vec<u8>| {
             let line = String::from_utf8_lossy(pending);
@@ -88,22 +82,37 @@ impl LogReader<'_> {
         };
         for &byte in bytes {
             if byte == b'\r' || byte == b'\n' {
-                flush(&mut next.pending);
+                flush(&mut self.pending);
             } else {
-                next.pending.push(byte);
-                if next.pending.len() > SERVER_LOG_MAX_PENDING_LINE_BYTES {
-                    flush(&mut next.pending);
+                self.pending.push(byte);
+                if self.pending.len() > SERVER_LOG_MAX_PENDING_LINE_BYTES {
+                    flush(&mut self.pending);
                 }
             }
         }
         if eof {
-            flush(&mut next.pending);
+            flush(&mut self.pending);
         }
-        next.offset += bytes.len() as u64;
+        self.offset += bytes.len() as u64;
+        lines
+    }
+}
+
+impl LogReader<'_> {
+    // 原始日志、由日志确认的状态和字节位置同一次写盘。管理器在任意一批之间退出均可续读。
+    fn commit(
+        &self,
+        path: &Path,
+        cursor: &mut FileCursor,
+        bytes: &[u8],
+        eof: bool,
+    ) -> Result<LogBatch, String> {
+        let mut next = cursor.clone();
+        let lines = next.read_lines(bytes, eof);
         let mut processes = self.runtime.lock_processes()?;
         let process = match processes.get_mut(self.id) {
             Some(process) if process.started_at == self.started_at => Some(process),
-            None if self.finished => None,
+            None if self.allow_untracked => None,
             _ => return Err("本轮服务端进程监控已结束".into()),
         };
         let label = self.source.label();
@@ -138,9 +147,6 @@ impl LogReader<'_> {
             for line in lines {
                 let message =
                     label.map_or_else(|| line.clone(), |label| format!("[{label}] {line}"));
-                if should_skip_duplicate_server_log(&mut session.recent_lines, &message) {
-                    continue;
-                }
                 let level = classify_server_log_level(&line, self.source.level(path));
                 let event = if label.is_none() {
                     if let Some(version) = parse_asa_server_version(&line)
@@ -153,18 +159,37 @@ impl LogReader<'_> {
                 } else {
                     None
                 };
-                messages.push((level, message, event));
+                let is_file = self.source.kind() == ServerLogKind::File;
+                let (console, file) = if event.is_none()
+                    && let Some(text) = activity::activity_text(&line, self.source, path)
+                {
+                    session.recent_activity.observe(path, is_file, text)
+                } else {
+                    if should_skip_duplicate_server_log(&mut session.recent_lines, &message) {
+                        continue;
+                    }
+                    (!is_file, is_file)
+                };
+                messages.push((level, message, event, console, file));
             }
             session.cursors.0.insert(path.to_owned(), next.clone());
-            for (level, message, event) in messages {
-                batch.lines.push(push_log_line(
-                    data,
-                    LogSource::Server,
-                    Some(self.source.kind()),
-                    &name,
-                    level,
-                    &message,
-                ));
+            for (level, message, event, console, file) in messages {
+                for kind in [
+                    console.then_some(ServerLogKind::Console),
+                    file.then_some(ServerLogKind::File),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    batch.lines.push(push_log_line(
+                        data,
+                        LogSource::Server,
+                        Some(kind),
+                        &name,
+                        level,
+                        &message,
+                    ));
+                }
                 if let Some(event) = event
                     && data
                         .online_players

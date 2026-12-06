@@ -98,7 +98,7 @@ async fn recover_one(
                 let mut reader =
                     crate::server_log_reader::InstanceLogReader::new(runtime, instance, session);
                 reader
-                    .poll(runtime, &instance.id, true, |batch| {
+                    .drain(runtime, &instance.id, |batch| {
                         batch.publish(app, runtime, &instance.id)
                     })
                     .await;
@@ -195,6 +195,7 @@ fn attach_saved_process(
                 &runtime.query_logs(None)?,
             ),
             recent_lines: Default::default(),
+            recent_activity: Default::default(),
         },
     };
     session.started_at = process.started_at;

@@ -93,6 +93,18 @@ pub(crate) async fn handle_web_invoke(
             instances::refresh_instance_status(&app, &runtime, &args).await
         }
         "execute_rcon_command" => instances::execute_rcon_command(&app, &runtime, &args).await,
+        "query_rcon_history" => support::to_json(crate::server_rcon::history(
+            &runtime,
+            &support::required_arg::<String>(&args, "instanceId")?,
+            support::optional_arg(&args, "cursor")?.as_ref(),
+        )?),
+        "clear_rcon_history" => {
+            crate::server_rcon::clear_history(
+                &runtime,
+                &support::required_arg::<String>(&args, "instanceId")?,
+            )?;
+            Ok(Value::Null)
+        }
         "query_logs" => logs::query_logs(&runtime, &args),
         "clear_logs" => logs::clear_logs(&app, &runtime),
         "clear_scoped_logs" => logs::clear_scoped_logs(&app, &runtime, &args),

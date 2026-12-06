@@ -155,6 +155,23 @@ pub async fn execute_rcon_command(
 }
 
 #[tauri::command]
+pub(crate) async fn query_rcon_history(
+    runtime: State<'_, AppRuntime>,
+    instance_id: String,
+    cursor: Option<crate::rcon_history::Cursor>,
+) -> Result<server_rcon::History, String> {
+    server_rcon::history(&runtime, &instance_id, cursor.as_ref())
+}
+
+#[tauri::command]
+pub(crate) async fn clear_rcon_history(
+    runtime: State<'_, AppRuntime>,
+    instance_id: String,
+) -> Result<(), String> {
+    server_rcon::clear_history(&runtime, &instance_id)
+}
+
+#[tauri::command]
 pub fn query_logs(
     runtime: State<'_, AppRuntime>,
     limit: Option<usize>,

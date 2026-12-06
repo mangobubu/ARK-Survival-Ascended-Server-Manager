@@ -1,28 +1,17 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import {
   ClearOutlined,
   CodeOutlined,
   SendOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons'
-import { Button, Empty, Flex, Input, message, Space, Tag, Typography } from 'antd'
-import { executeRconCommand, listInstances } from './backendApi'
+import { Button, Empty, Flex, Input, message, Pagination, Space, Tag, Typography } from 'antd'
+import { clearRconHistory, executeRconCommand, queryRconHistory } from './backendApi'
 import LogCopyButton from './LogCopyButton'
 import { RCON_COMMANDS, normalizeRconInput, type RconCommandDoc } from './rconCommands'
-import { INSTANCE_STATUS_EVENT, subscribeBackendEvent } from './syncEvents'
-import type { ServerInstance, ServerStatus } from './types'
+import type { RconCursor, RconEntry, RconHistoryPage, ServerStatus } from './types'
 
 const { Text } = Typography
-
-type RconLogKind = 'system' | 'success' | 'command' | 'response' | 'error'
-type RconConnectionStatus = 'checking' | 'ready' | 'failed'
-
-interface RconLogLine {
-  id: number
-  time: string
-  kind: RconLogKind
-  message: string
-}
 
 interface RconWindowProps {
   instanceId?: string
@@ -32,9 +21,8 @@ interface RconWindowProps {
 
 const categoryOrder: RconCommandDoc['category'][] = ['状态查询', '服务器公告', '运维控制', '玩家管理']
 
-function currentTimeText() {
-  return new Date().toLocaleTimeString('zh-CN', { hour12: false })
-}
+const logTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hour12: false })
+const pageSize = 100
 
 function statusText(status?: ServerStatus) {
   const labels: Record<ServerStatus, string> = {
@@ -56,11 +44,12 @@ function statusColor(status?: ServerStatus) {
   return 'default'
 }
 
-function logKindLabel(kind: RconLogKind) {
+function logKindLabel(kind: RconEntry['kind']) {
   if (kind === 'success') return '成功'
   if (kind === 'command') return '命令'
   if (kind === 'response') return '响应'
   if (kind === 'error') return '错误'
+  if (kind === 'game') return '游戏'
   return '系统'
 }
 
@@ -70,11 +59,16 @@ function commandToneColor(tone?: RconCommandDoc['tone']) {
   return 'blue'
 }
 
-const RconLogPanel = memo(function RconLogPanel({ logs }: { logs: RconLogLine[] }) {
-  const logEndRef = useRef<HTMLDivElement>(null)
+const RconLogPanel = memo(function RconLogPanel({ logs, error, loading }: { logs: RconEntry[], error: string, loading: boolean }) {
+  const logRef = useRef<HTMLDivElement>(null)
+  const [selectedPage, setSelectedPage] = useState<number | null>(null)
+  const lastPage = Math.max(1, Math.ceil(logs.length / pageSize))
+  const page = Math.min(selectedPage ?? lastPage, lastPage)
+  const start = (page - 1) * pageSize
   useEffect(() => {
-    logEndRef.current?.scrollIntoView({ block: 'end' })
-  }, [logs])
+    const panel = logRef.current
+    if (panel) panel.scrollTop = selectedPage === null ? panel.scrollHeight : 0
+  }, [page, selectedPage, selectedPage === null ? logs.length : 0])
 
   return (
     <section className="rcon-panel rcon-log-panel">
@@ -85,20 +79,22 @@ const RconLogPanel = memo(function RconLogPanel({ logs }: { logs: RconLogLine[] 
       <LogCopyButton
         logName="RCON 日志"
         disabled={logs.length === 0}
-        getText={() => logs.map((line) => `[${line.time}] ${logKindLabel(line.kind)} ${line.message}`).join('\n')}
+        getText={() => logs.map((line) => `[${logTime.format(line.timestamp)}] ${logKindLabel(line.kind)} ${line.message}`).join('\n')}
       />
-      <div className="rcon-log themed-scrollbar">
+      {error && <Text type="danger" role="alert">{error}</Text>}
+      <div className="rcon-log themed-scrollbar" ref={logRef}>
         {logs.length === 0 ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无 RCON 日志" />
-        ) : logs.map((line) => (
-          <div className={`rcon-log-line rcon-log-line--${line.kind}`} key={line.id}>
-            <span>[{line.time}]</span>
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={loading ? '正在读取 RCON 历史…' : '暂无 RCON 日志'} />
+        ) : logs.slice(start, start + pageSize).map((line, index) => (
+          <div className={`rcon-log-line rcon-log-line--${line.kind}`} key={start + index}>
+            <span>[{logTime.format(line.timestamp)}]</span>
             <b>{logKindLabel(line.kind)}</b>
             <pre>{line.message}</pre>
           </div>
         ))}
-        <div ref={logEndRef} />
       </div>
+      {lastPage > 1 && <Pagination className="rcon-log-pages" size="small" current={page} total={logs.length}
+        pageSize={pageSize} showSizeChanger={false} onChange={next => setSelectedPage(next === lastPage ? null : next)} />}
     </section>
   )
 })
@@ -147,91 +143,55 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
   const initialName = propName ?? params.get('name') ?? ''
   const initialRconPort = propRconPort ?? (Number(params.get('rconPort') ?? 0) || null)
 
-  const [instance, setInstance] = useState<ServerInstance | null>(null)
-  const [instanceName, setInstanceName] = useState(initialName)
   const [commandText, setCommandText] = useState('')
   const [commandFocused, setCommandFocused] = useState(false)
   const [sending, setSending] = useState(false)
-  const [connectionStatus, setConnectionStatus] = useState<RconConnectionStatus>('checking')
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(0)
-  const [logs, setLogs] = useState<RconLogLine[]>([])
-  const logIdRef = useRef(1)
-  const connectionProbeStartedRef = useRef(false)
+  const [logs, setLogs] = useState<RconEntry[]>([])
+  const [history, setHistory] = useState<RconHistoryPage | null>(null)
+  const [historyError, setHistoryError] = useState('')
+  const [clearing, setClearing] = useState(false)
+  const [revision, refresh] = useReducer((value: number) => value + 1, 0)
+  const cursor = useRef<RconCursor>(undefined)
   const [messageApi, contextHolder] = message.useMessage()
 
-  const appendLog = useCallback((kind: RconLogKind, message: string) => {
-    setLogs((current) => [
-      ...current,
-      { id: logIdRef.current++, time: currentTimeText(), kind, message },
-    ].slice(-200))
-  }, [])
-
   useEffect(() => {
-    document.title = `${initialName || '实例'} RCON管理`
-    appendLog('system', 'RCON 管理窗口已打开。输入 / 可查看常用 ASA RCON 命令建议。')
-    if (!instanceId) {
-      setConnectionStatus('failed')
-      appendLog('error', 'RCON连接失败：缺少实例 ID，命令输入已禁用。')
-    }
-  }, [appendLog, initialName, instanceId])
-
-  const probeRconConnection = useCallback(async (target: ServerInstance | null) => {
-    if (!instanceId || connectionProbeStartedRef.current) return
-    connectionProbeStartedRef.current = true
-    setConnectionStatus('checking')
-
-    const targetName = target?.name ?? (initialName || '当前实例')
-    const targetPort = target?.rconPort ?? initialRconPort ?? '-'
-    appendLog('system', `正在检测 ${targetName} 的 RCON 连接：127.0.0.1:${targetPort}`)
-
-    try {
-      await executeRconCommand(instanceId, 'ListPlayers')
-      setConnectionStatus('ready')
-      appendLog('success', `RCON连接成功：${targetName} 127.0.0.1:${targetPort}，命令输入已启用。`)
-    } catch (error) {
-      setConnectionStatus('failed')
-      appendLog('error', `RCON连接失败：${String(error)}，命令输入已禁用。`)
-    }
-  }, [appendLog, initialName, initialRconPort, instanceId])
+    cursor.current = undefined
+    setLogs([])
+    setHistory(null)
+    setHistoryError(instanceId ? '' : '缺少实例 ID，无法读取 RCON 历史。')
+  }, [instanceId])
 
   useEffect(() => {
     let alive = true
     if (!instanceId) return undefined
-    let latestStatus: ServerInstance | null = null
-    const unsubscribe = subscribeBackendEvent(INSTANCE_STATUS_EVENT, (updated) => {
-      if (alive && updated.id === instanceId) {
-        latestStatus = updated
-        setInstance(updated)
-      }
-    })
-
-    void listInstances()
-      .then((items) => {
+    let timer: number
+    async function read() {
+      let delay = 2000
+      try {
+        const result = await queryRconHistory(instanceId, cursor.current)
         if (!alive) return
-        const found = latestStatus ?? items.find((item) => item.id === instanceId) ?? null
-        setInstance(found)
-        if (found) {
-          setInstanceName(found.name)
-          document.title = `${found.name} RCON管理`
-          appendLog('system', `已载入实例：${found.name}，RCON 地址 127.0.0.1:${found.rconPort}。`)
-        } else {
-          appendLog('error', `未在管理器列表中找到实例：${instanceId}`)
+        cursor.current = result.cursor
+        setHistory(result)
+        setHistoryError('')
+        if (result.reset || result.entries.length) {
+          setLogs(prior => result.reset ? result.entries : prior.concat(result.entries))
         }
-        void probeRconConnection(found)
-      })
-      .catch((error) => {
-        setConnectionStatus('failed')
-        appendLog('error', `RCON连接失败：读取实例信息失败：${String(error)}，命令输入已禁用。`)
-      })
-
+        if (result.hasMore) delay = 0
+      } catch (error) {
+        if (alive) setHistoryError(`读取 RCON 历史失败：${String(error)}`)
+      }
+      if (alive) timer = window.setTimeout(read, delay)
+    }
+    void read()
     return () => {
       alive = false
-      unsubscribe()
+      window.clearTimeout(timer)
     }
-  }, [appendLog, instanceId, probeRconConnection])
+  }, [instanceId, revision])
 
   const suggestionQuery = commandText.startsWith('/') ? commandText.slice(1).trimStart().toLowerCase() : ''
-  const inputDisabled = connectionStatus !== 'ready'
+  const inputDisabled = !history?.connected || history.status !== 'running' || Boolean(historyError)
   const showSuggestions = !inputDisabled && commandFocused && commandText.startsWith('/')
   const suggestions = useMemo(() => {
     if (!commandText.startsWith('/')) return []
@@ -259,6 +219,7 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
   }, [inputDisabled, messageApi])
 
   const sendCommand = useCallback(async () => {
+    if (sending) return
     const command = normalizeRconInput(commandText)
     if (!instanceId) {
       messageApi.error('缺少实例 ID，无法发送 RCON 命令')
@@ -273,20 +234,30 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
       return
     }
 
-    appendLog('command', `> ${command}`)
     setSending(true)
     try {
-      const response = await executeRconCommand(instanceId, command)
-      appendLog('response', response.trim() || '执行完成，RCON 未返回内容。')
+      await executeRconCommand(instanceId, command)
       setCommandText('')
     } catch (error) {
       const errorText = String(error)
-      appendLog('error', errorText)
       messageApi.error(`RCON 执行失败：${errorText}`)
     } finally {
       setSending(false)
+      refresh()
     }
-  }, [appendLog, commandText, inputDisabled, instanceId, messageApi])
+  }, [commandText, inputDisabled, instanceId, messageApi, sending])
+
+  const clearHistory = async () => {
+    setClearing(true)
+    try {
+      await clearRconHistory(instanceId)
+      refresh()
+    } catch (error) {
+      messageApi.error(String(error))
+    } finally {
+      setClearing(false)
+    }
+  }
 
   const handleCommandKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (showSuggestions && suggestions.length > 0) {
@@ -314,15 +285,16 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
     }
   }
 
-  const titleName = instanceName || '实例'
-  const rconPort = instance?.rconPort ?? initialRconPort ?? '-'
-  const connectionTag = connectionStatus === 'ready'
+  const titleName = history?.name || initialName || '实例'
+  const rconPort = history?.rconPort ?? initialRconPort ?? '-'
+  useEffect(() => { document.title = `${titleName} RCON管理` }, [titleName])
+  const connectionTag = history?.connected && !historyError
     ? { color: 'success', text: 'RCON已连接' }
-    : connectionStatus === 'checking'
-      ? { color: 'processing', text: 'RCON检测中' }
-      : { color: 'error', text: 'RCON连接失败' }
+    : history?.status === 'running' || history?.status === 'starting'
+      ? { color: 'processing', text: '等待 RCON 连接' }
+      : { color: 'default', text: 'RCON 未连接' }
   const commandPlaceholder = inputDisabled
-    ? 'RCON 连接失败或尚未就绪，命令输入已禁用'
+    ? history?.status === 'stopped' ? '实例已停止，可查看和复制历史记录' : '等待实例和 RCON 连接就绪'
     : '输入 / 查看常用命令，例如 /ListPlayers；也可直接输入 SaveWorld'
   const canSend = Boolean(instanceId && normalizeRconInput(commandText) && !sending && !inputDisabled)
 
@@ -336,7 +308,7 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
           <Text>127.0.0.1:{rconPort} · 命令会自动移除前导 / 后发送到 ASA RCON</Text>
         </div>
         <Space size={8}>
-          <Tag color={statusColor(instance?.status)}>{statusText(instance?.status)}</Tag>
+          <Tag color={statusColor(history?.status)}>{statusText(history?.status)}</Tag>
           <Tag color={connectionTag.color}>{connectionTag.text}</Tag>
           <Tag color="blue">RCON {rconPort}</Tag>
         </Space>
@@ -344,7 +316,7 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
 
       <main className="rcon-layout">
         <section className="rcon-left">
-          <RconLogPanel logs={logs} />
+          <RconLogPanel key={history?.cursor.generation} logs={logs} error={historyError} loading={!history && !historyError} />
 
           <section className="rcon-panel rcon-command-panel">
             <div className="rcon-panel__title">
@@ -381,9 +353,9 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
                 placeholder={commandPlaceholder}
               />
               <div className="rcon-command-actions">
-                <Text type="secondary">建议先用 ListPlayers 测试连接；维护前执行 SaveWorld。</Text>
+                <Text type="secondary">历史记录按实例保存在管理器主机上。</Text>
                 <Space>
-                  <Button icon={<ClearOutlined />} disabled={logs.length === 0} onClick={() => setLogs([])}>清空日志</Button>
+                  <Button icon={<ClearOutlined />} disabled={logs.length === 0} loading={clearing} onClick={() => void clearHistory()}>清空日志</Button>
                   <Button type="primary" icon={<SendOutlined />} loading={sending} disabled={!canSend} onClick={() => void sendCommand()}>发送命令</Button>
                 </Space>
               </div>

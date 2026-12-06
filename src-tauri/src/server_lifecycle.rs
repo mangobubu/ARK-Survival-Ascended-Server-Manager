@@ -117,6 +117,7 @@ async fn start_instance_task_with_config_state(
         capture_console: true,
         cursors: LogFileCursors::before_game_start(&instance),
         recent_lines: Default::default(),
+        recent_activity: Default::default(),
     };
     runtime.save_server_session(&instance_id, None, ServerStatus::Starting, &session)?;
     emit_status(&app, &runtime, &instance_id)?;

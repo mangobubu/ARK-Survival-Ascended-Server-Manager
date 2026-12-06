@@ -7,6 +7,88 @@ use std::{cell::RefCell, io::Read, process::Stdio};
 use tokio::process::Command;
 
 #[test]
+fn 游戏文件中的玩家部落和管理操作同步到窗口并匹配各来源的副本() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(dir.path());
+    runtime
+        .upsert_instance(test_instance("test", ServerStatus::Running))
+        .unwrap();
+    let started_at = SystemTime::now();
+    runtime
+        .save_server_session(
+            "test",
+            Some(1),
+            ServerStatus::Running,
+            &crate::app_state::ServerSession {
+                started_at,
+                capture_console: true,
+                cursors: Default::default(),
+                recent_lines: Default::default(),
+                recent_activity: Default::default(),
+            },
+        )
+        .unwrap();
+    let operations = [
+        "Tribe Blue, ID 42: Day 7, 12:00:00: Tribemember Mei was killed by a Rex!",
+        "Tribe Blue, ID 42: Day 7, 12:00:01: Your Raptor - Lvl 35 was killed!",
+        "Tribe Blue, ID 42: Day 7, 12:00:02: Mei froze Rex - Lvl 54",
+        "AdminCmd: SaveWorld (Mei)",
+        "AdminCmd: SaveWorld (Mei)",
+        "模组记录的新操作",
+    ];
+    for (name, source, prefix) in [
+        (
+            "ShooterGame.log",
+            LogDirectory::Game,
+            "[2026.12.06-12.00.00:123][ 21]",
+        ),
+        ("stdout.log", LogDirectory::Console, ""),
+        (
+            "ServerGame.123.2026.12.06_12.00.00.log",
+            LogDirectory::Game,
+            "",
+        ),
+    ] {
+        let path = dir.path().join(name);
+        let mut bytes = String::new();
+        for op in operations {
+            bytes.push_str(&format!("{prefix}2026.12.06_12.00.00: {op}\n"));
+        }
+        if name == "ShooterGame.log" {
+            bytes.push_str("LogInit: Initializing engine\n");
+        }
+        std::fs::write(&path, &bytes).unwrap();
+        let mut cursor = FileCursor::new(&path.metadata().unwrap(), 0);
+        LogReader {
+            runtime: &runtime,
+            id: "test",
+            started_at,
+            source,
+            allow_untracked: true,
+        }
+        .commit(&path, &mut cursor, bytes.as_bytes(), true)
+        .unwrap();
+    }
+    let logs = runtime.query_logs(None).unwrap();
+    for kind in [ServerLogKind::File, ServerLogKind::Console] {
+        let lines: Vec<_> = logs
+            .iter()
+            .filter(|l| l.server_log_kind.as_ref() == Some(&kind))
+            .collect();
+        assert_eq!(
+            lines.len(),
+            operations.len() + usize::from(kind == ServerLogKind::File)
+        );
+        assert!(
+            lines
+                .iter()
+                .zip(operations)
+                .all(|(line, op)| line.message.ends_with(op))
+        );
+    }
+}
+
+#[test]
 fn waiting_server_fixture() {
     if std::env::var_os("ASA_TEST_WAIT_FOR_STARTUP_LOG").is_some() {
         std::io::stdin().read_to_end(&mut Vec::new()).unwrap();
@@ -51,6 +133,7 @@ async fn only_the_current_startup_log_can_mark_a_live_starting_instance_running(
                 capture_console: true,
                 cursors: Default::default(),
                 recent_lines: Default::default(),
+                recent_activity: Default::default(),
             },
         )
         .unwrap();
@@ -60,7 +143,7 @@ async fn only_the_current_startup_log_can_mark_a_live_starting_instance_running(
             id: "island",
             started_at: start,
             source: LogDirectory::Game,
-            finished: false,
+            allow_untracked: false,
         }
         .commit(
             log_file.path(),

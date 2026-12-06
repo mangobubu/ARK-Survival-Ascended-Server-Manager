@@ -124,19 +124,13 @@ pub fn build_launch_arguments(
         "noTransferFromFiltering",
         "-NoTransferFromFiltering",
     );
-    push_flag(&mut args, config, "serverGameLog", "-servergamelog");
-    push_flag(
-        &mut args,
-        config,
-        "serverGameLogIncludeTribe",
-        "-servergamelogincludetribelogs",
-    );
-    push_flag(
-        &mut args,
-        config,
-        "serverGameLogIncludeTribe",
-        "-ServerRCONOutputTribeLogs",
-    );
+    if bool_value(config, "serverGameLog", true) {
+        args.push("-servergamelog".into());
+    }
+    if bool_value(config, "serverGameLogIncludeTribe", true) {
+        args.push("-servergamelogincludetribelogs".into());
+        args.push("-ServerRCONOutputTribeLogs".into());
+    }
     push_flag(&mut args, config, "destroyWildDinos", "-ForceRespawnDinos");
     push_flag(&mut args, config, "noDinos", "-NoDinos");
     push_flag(&mut args, config, "noWildBabies", "-NoWildBabies");

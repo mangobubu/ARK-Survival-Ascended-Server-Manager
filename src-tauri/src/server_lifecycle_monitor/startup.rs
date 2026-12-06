@@ -23,6 +23,16 @@ pub(crate) fn supervise_instance(
 ) {
     let started_at = session.started_at;
     let logs = InstanceLogReader::new(runtime, instance, session);
+    #[cfg(windows)]
+    if let Err(error) = crate::rcon_recorder::ensure(runtime, &instance.id, started_at) {
+        let _ = emit_instance_log(
+            app,
+            runtime,
+            &instance.name,
+            "warn",
+            &format!("启动 RCON 采集失败，将自动重试：{error}"),
+        );
+    }
     let (app, runtime, id) = (app.clone(), runtime.clone(), instance.id.clone());
     tauri::async_runtime::spawn(async move {
         if let Err(error) = monitor(&app, &runtime, &id, started_at, logs).await {
@@ -47,6 +57,8 @@ async fn monitor(
     let mut ticker = interval(SERVER_LOG_POLL_INTERVAL);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut timeout_reported = false;
+    #[cfg(windows)]
+    let mut recorder_check = std::time::Instant::now();
     loop {
         ticker.tick().await;
         let ended = {
@@ -84,6 +96,11 @@ async fn monitor(
                 start_instance_task(app.clone(), runtime.clone(), id.to_owned()).await?;
             }
             return Ok(());
+        }
+        #[cfg(windows)]
+        if recorder_check.elapsed() >= crate::rcon_recorder::RETRY_INTERVAL {
+            recorder_check = std::time::Instant::now();
+            let _ = crate::rcon_recorder::ensure(runtime, id, started_at);
         }
         if instance.status == ServerStatus::Starting
             && !timeout_reported

@@ -68,6 +68,16 @@ const WEB_COMMAND_POLICIES: &[WebCommandPolicy] = &[
         WebCommandRisk::Read,
     ),
     policy("query_logs", "查询日志", WebCommandRisk::Read),
+    policy(
+        "query_rcon_history",
+        "读取实例 RCON 历史",
+        WebCommandRisk::Read,
+    ),
+    policy(
+        "clear_rcon_history",
+        "清空实例 RCON 历史",
+        WebCommandRisk::High,
+    ),
     policy("list_backups", "读取备份列表", WebCommandRisk::Read),
     policy(
         "list_instance_files",

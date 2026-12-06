@@ -1794,7 +1794,7 @@ button, input, textarea { font: inherit; }
 
 .rcon-log-line {
   display: grid;
-  grid-template-columns: 82px 46px minmax(0, 1fr);
+  grid-template-columns: max-content 36px minmax(0, 1fr);
   gap: 8px;
   align-items: start;
   padding: 4px 0;
@@ -1822,6 +1822,7 @@ button, input, textarea { font: inherit; }
 .rcon-log-line--command { color: var(--ant-gold-9); }
 .rcon-log-line--response { color: var(--ant-cyan-8); }
 .rcon-log-line--error { color: var(--ant-red-8); }
+.rcon-log-pages { padding: 6px 14px; }
 
 .rcon-command-box {
   position: relative;

@@ -36,6 +36,27 @@ fn test_instance(path: &Path) -> ServerInstance {
 }
 
 #[test]
+fn 缺少日志字段的旧实例默认输出游戏与部落日志并保留显式选择() {
+    let instance = test_instance(Path::new("D:\\ASA"));
+    let old = build_launch_arguments(&instance, &json!({}), &[]);
+    let disabled = build_launch_arguments(
+        &instance,
+        &json!({
+            "serverGameLog": false, "serverGameLogIncludeTribe": false,
+        }),
+        &[],
+    );
+    for flag in [
+        "-servergamelog",
+        "-servergamelogincludetribelogs",
+        "-ServerRCONOutputTribeLogs",
+    ] {
+        assert!(old.iter().any(|a| a == flag));
+        assert!(!disabled.iter().any(|a| a == flag));
+    }
+}
+
+#[test]
 fn modded_launch_requests_http_errors_and_respects_explicit_log_settings() {
     let instance = test_instance(Path::new("D:\\ASA"));
     let args = |custom: &str| {

@@ -1,18 +1,79 @@
 use crate::{
-    app_state::{AppRuntime, normalize_required_rcon_config},
-    command_events::emit_instance_log,
+    app_state::AppRuntime,
+    ark_config_values::number_u16,
     models::{ServerInstance, ServerStatus},
     rcon,
+    rcon_history::{self, Kind},
     rcon_players::{RconPlayer, parse_list_players},
-    server_log_events::emit_player_event,
+    server_log_events::{emit_instance_status_logs, emit_player_event},
     server_player_events::{PlayerServerEvent, PlayerServerEventKind},
 };
+use serde::Serialize;
 use serde_json::Value;
 use std::time::Duration;
 use tauri::AppHandle;
 use tokio::time::timeout;
 
 const PLAYER_COUNT_POLL_TIMEOUT: Duration = Duration::from_secs(4);
+
+pub(crate) fn connection_settings<'a>(
+    instance: &ServerInstance,
+    config: &'a Value,
+) -> Result<(u16, &'a str), String> {
+    let password = config
+        .get("adminPassword")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim();
+    if password.is_empty() {
+        return Err("管理员密码为空，无法连接 RCON".into());
+    }
+    Ok((number_u16(config, "rconPort", instance.rcon_port), password))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct History {
+    #[serde(flatten)]
+    page: rcon_history::Page,
+    connected: bool,
+    status: ServerStatus,
+    name: String,
+    rcon_port: u16,
+}
+
+pub(crate) fn history(
+    runtime: &AppRuntime,
+    id: &str,
+    cursor: Option<&rcon_history::Cursor>,
+) -> Result<History, String> {
+    let instance = runtime.get_instance(id)?;
+    let dir = rcon_history::directory(&runtime.data_dir(), id);
+    let page = rcon_history::page(&dir, cursor).map_err(|e| format!("读取 RCON 历史失败：{e}"))?;
+    #[cfg(windows)]
+    let start = runtime.lock_processes()?.get(id).map(|p| p.started_at);
+    #[cfg(windows)]
+    let connected = start
+        .map(|start| crate::rcon_recorder::connected(&dir, start))
+        .transpose()
+        .map_err(|e| format!("读取 RCON 连接状态失败：{e}"))?
+        .unwrap_or(false);
+    #[cfg(not(windows))]
+    let connected = false;
+    Ok(History {
+        page,
+        connected: connected && runtime.check_recovery(id).is_ok(),
+        status: instance.status,
+        name: instance.name,
+        rcon_port: instance.rcon_port,
+    })
+}
+
+pub(crate) fn clear_history(runtime: &AppRuntime, id: &str) -> Result<(), String> {
+    runtime.get_instance(id)?;
+    rcon_history::clear(&rcon_history::directory(&runtime.data_dir(), id))
+        .map_err(|e| format!("清空 RCON 历史失败：{e}"))
+}
 
 pub(crate) async fn execute_rcon_command(
     app: &AppHandle,
@@ -37,40 +98,43 @@ pub(crate) async fn execute_rcon_command(
         return Err("RCON 命令过长，请控制在 1024 个字符以内".to_string());
     }
 
-    let config = normalize_required_rcon_config(runtime.get_config(&instance_id)?)?;
-    let admin_password = config
-        .get("adminPassword")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    if admin_password.is_empty() {
-        return Err("管理员密码为空，无法执行 RCON 命令".to_string());
-    }
-    let rcon_port = u16_from_config(&config, "rconPort", instance.rcon_port);
+    let config = runtime.get_config(&instance_id)?;
+    let result = execute_recorded(runtime, &instance, &config, &command).await;
+    let (level, message) = match &result {
+        Ok(_) => ("success", format!("RCON 命令已执行：{command}")),
+        Err(error) => ("warn", format!("RCON 命令：{command}：{error}")),
+    };
+    let _ = emit_instance_status_logs(app, runtime, &instance.name, level, &message, None);
+    result
+}
 
-    match rcon::execute("127.0.0.1", rcon_port, &admin_password, &command).await {
-        Ok(response) => {
-            let _ = emit_instance_log(
-                app,
-                runtime,
-                &instance.name,
-                "success",
-                &format!("RCON 命令已执行：{command}"),
-            );
-            Ok(response)
+pub(crate) async fn execute_recorded(
+    runtime: &AppRuntime,
+    instance: &ServerInstance,
+    config: &Value,
+    command: &str,
+) -> Result<String, String> {
+    let dir = rcon_history::directory(&runtime.data_dir(), &instance.id);
+    let record_command = rcon_history::append(&dir, Kind::Command, [command]);
+    let result = match connection_settings(instance, config) {
+        Ok((port, password)) => rcon::execute("127.0.0.1", port, password, command).await,
+        Err(e) => Err(e),
+    };
+    let (kind, message) = match &result {
+        Ok(response) if response.trim().is_empty() => {
+            (Kind::Response, "执行完成，RCON 未返回内容。")
         }
-        Err(error) => {
-            let _ = emit_instance_log(
-                app,
-                runtime,
-                &instance.name,
-                "warn",
-                &format!("RCON 命令执行失败：{command}：{error}"),
-            );
-            Err(error)
-        }
+        Ok(response) => (Kind::Response, response.as_str()),
+        Err(e) => (Kind::Error, e.as_str()),
+    };
+    let record_response = rcon_history::append(&dir, kind, [message]);
+    if let Err(e) = record_command.and(record_response) {
+        return Err(match result {
+            Ok(_) => format!("RCON 命令已执行，但历史记录写入失败：{e}"),
+            Err(cause) => format!("{cause}；历史记录写入失败：{e}"),
+        });
     }
+    result
 }
 
 pub(crate) async fn refresh_instance_players(
@@ -101,23 +165,13 @@ pub(crate) async fn refresh_instance_players(
         return Ok(instance);
     }
 
-    let Ok(config) = normalize_required_rcon_config(runtime.get_config(&instance.id)?) else {
+    let config = runtime.get_config(&instance.id)?;
+    let Ok((rcon_port, admin_password)) = connection_settings(&instance, &config) else {
         return Ok(instance);
     };
-    let admin_password = config
-        .get("adminPassword")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    if admin_password.is_empty() {
-        return Ok(instance);
-    }
-
-    let rcon_port = u16_from_config(&config, "rconPort", instance.rcon_port);
     match timeout(
         PLAYER_COUNT_POLL_TIMEOUT,
-        rcon::execute("127.0.0.1", rcon_port, &admin_password, "ListPlayers"),
+        rcon::execute("127.0.0.1", rcon_port, admin_password, "ListPlayers"),
     )
     .await
     {
@@ -135,14 +189,6 @@ pub(crate) async fn refresh_instance_players(
         }
         Ok(Err(_)) | Err(_) => Ok(instance),
     }
-}
-
-fn u16_from_config(config: &Value, key: &str, fallback: u16) -> u16 {
-    config
-        .get(key)
-        .and_then(Value::as_u64)
-        .and_then(|value| u16::try_from(value).ok())
-        .unwrap_or(fallback)
 }
 
 fn emit_player_logs(
@@ -165,16 +211,13 @@ mod tests {
     #[test]
     fn 从配置读取_rcon_端口时会校验_u16_边界() {
         assert_eq!(
-            u16_from_config(&serde_json::json!({ "rconPort": 32330 }), "rconPort", 1),
+            number_u16(&serde_json::json!({ "rconPort": 32330 }), "rconPort", 1),
             32330
         );
         assert_eq!(
-            u16_from_config(&serde_json::json!({ "rconPort": 70000 }), "rconPort", 32330),
+            number_u16(&serde_json::json!({ "rconPort": 70000 }), "rconPort", 32330),
             32330
         );
-        assert_eq!(
-            u16_from_config(&serde_json::json!({}), "rconPort", 32330),
-            32330
-        );
+        assert_eq!(number_u16(&serde_json::json!({}), "rconPort", 32330), 32330);
     }
 }

@@ -12,6 +12,8 @@ pub(crate) struct ServerSession {
     pub(crate) cursors: LogFileCursors,
     #[serde(default)]
     pub(crate) recent_lines: RecentServerLogs,
+    #[serde(default)]
+    pub(crate) recent_activity: crate::server_log_reader::RecentActivity,
 }
 
 impl AppRuntime {

@@ -25,6 +25,8 @@ import type {
   LogLine,
   ModItem,
   PortCheckResult,
+  RconCursor,
+  RconHistoryPage,
   ServerConfig,
   ServerInstance,
   SteamCmdCheck,
@@ -293,6 +295,12 @@ export const refreshInstanceStatus = (instanceId: string) => invokeCommand<Serve
 
 export const executeRconCommand = (instanceId: string, command: string) =>
   invokeCommand<string>('execute_rcon_command', { instanceId, command })
+
+export const queryRconHistory = (instanceId: string, cursor?: RconCursor) =>
+  invokeCommand<RconHistoryPage>('query_rcon_history', { instanceId, cursor })
+
+export const clearRconHistory = (instanceId: string) =>
+  invokeCommand<void>('clear_rcon_history', { instanceId })
 
 export const queryLogs = (limit = 500) => invokeCommand<LogLine[]>('query_logs', { limit })
 

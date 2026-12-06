@@ -5,13 +5,12 @@ use crate::{
     command_events::{InstanceLogEmitter, emit_instance_log, emit_status},
     instance_config_commands,
     models::{InstanceConfigDraft, ServerInstance, ServerStatus},
-    rcon,
     server_lifecycle::{start_instance_after_config_saved, start_instance_task},
     server_lifecycle_monitor::bool_from_config,
     server_log_events::emit_server_console_log,
+    server_rcon::execute_recorded,
     steamcmd_process::{kill_process_tree, process_is_running},
 };
-use serde_json::Value;
 use std::time::Duration;
 use tauri::AppHandle;
 use tokio::time::{Instant, timeout};
@@ -211,16 +210,7 @@ async fn stop_instance_task(
     }
     let config = runtime.get_config(&instance_id)?;
     if bool_from_config(&config, "saveOnStop", true) {
-        let password = config
-            .get("adminPassword")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let rcon_port = config
-            .get("rconPort")
-            .and_then(Value::as_u64)
-            .and_then(|value| u16::try_from(value).ok())
-            .unwrap_or(instance.rcon_port);
-        match rcon::execute("127.0.0.1", rcon_port, password, "saveworld").await {
+        match execute_recorded(&runtime, &instance, &config, "saveworld").await {
             Ok(_) => {
                 emit_instance_log(
                     &app,
@@ -240,7 +230,7 @@ async fn stop_instance_task(
                 )?;
             }
         }
-        let _ = rcon::execute("127.0.0.1", rcon_port, password, "doexit").await;
+        let _ = execute_recorded(&runtime, &instance, &config, "doexit").await;
         tokio::time::sleep(Duration::from_secs(3)).await;
     }
 
@@ -259,6 +249,14 @@ async fn stop_instance_task(
         return Err(error);
     }
 
+    // 进程已退出且已从监控表移除，独占续读最后一批操作，包括未换行的末尾记录。
+    if let Some(session) = runtime.server_session(&instance_id)? {
+        crate::server_log_reader::InstanceLogReader::new(&runtime, &instance, session)
+            .drain(&runtime, &instance_id, |batch| {
+                batch.publish(&app, &runtime, &instance_id)
+            })
+            .await;
+    }
     emit_instance_log(&app, &runtime, &instance.name, "warn", "实例已停止")?;
     let updated = runtime.set_instance_pid(&instance_id, None, ServerStatus::Stopped)?;
     emit_status(&app, &runtime, &instance_id)?;

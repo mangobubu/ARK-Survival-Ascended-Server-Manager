@@ -20,7 +20,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 const SERVER_LOG_INITIAL_BACKFILL_LIMIT: u64 = 512 * 1024;
 const FILE_LOG_READ_BUFFER_BYTES: usize = 8192;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum LogDirectory {
     Game,
     ArkApi,
@@ -240,6 +240,7 @@ impl LogFileCursors {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub(crate) struct InstanceLogReader {
     directories: Vec<(LogDirectory, PathBuf)>,
     cursors: LogFileCursors,
@@ -272,16 +273,75 @@ impl InstanceLogReader {
         runtime: &AppRuntime,
         id: &str,
         finished: bool,
+        publish: impl FnMut(LogBatch),
+    ) {
+        self.poll_session(runtime, id, finished, false, publish)
+            .await;
+    }
+
+    pub(crate) async fn drain(
+        &mut self,
+        runtime: &AppRuntime,
+        id: &str,
+        publish: impl FnMut(LogBatch),
+    ) {
+        self.poll_session(runtime, id, true, true, publish).await;
+    }
+
+    async fn poll_session(
+        &mut self,
+        runtime: &AppRuntime,
+        id: &str,
+        finished: bool,
+        allow_untracked: bool,
         mut publish: impl FnMut(LogBatch),
     ) {
-        for &(source, ref directory) in &self.directories {
+        let started_at = self.started_at;
+        self.read_changes(finished, |source, path, cursor, bytes, eof| {
             let context = LogReader {
                 runtime,
                 id,
-                started_at: self.started_at,
+                started_at,
                 source,
-                finished,
+                allow_untracked,
             };
+            publish(
+                context
+                    .commit(path, cursor, bytes, eof)
+                    .map_err(io::Error::other)?,
+            );
+            Ok(())
+        })
+        .await;
+    }
+
+    #[cfg(windows)]
+    pub(crate) async fn wait_for_startup(&mut self) {
+        self.directories
+            .retain(|(source, _)| source.label().is_none());
+        loop {
+            let mut ready = false;
+            self.read_changes(false, |_, _, cursor, bytes, eof| {
+                ready |= cursor
+                    .read_lines(bytes, eof)
+                    .iter()
+                    .any(|line| super::confirms_startup(line));
+                Ok(())
+            })
+            .await;
+            if ready {
+                return;
+            }
+            tokio::time::sleep(super::SERVER_LOG_POLL_INTERVAL).await;
+        }
+    }
+
+    async fn read_changes(
+        &mut self,
+        finished: bool,
+        mut consume: impl FnMut(LogDirectory, &Path, &mut FileCursor, &[u8], bool) -> io::Result<()>,
+    ) {
+        for &(source, ref directory) in &self.directories {
             for (path, metadata) in server_log_files(directory, source, self.started_at).await {
                 let cursor = self
                     .cursors
@@ -290,10 +350,9 @@ impl InstanceLogReader {
                     let _ = read_new_server_log_bytes(
                         &path,
                         cursor,
-                        &context,
                         metadata.len(),
                         finished,
-                        &mut publish,
+                        |cursor, bytes, eof| consume(source, &path, cursor, bytes, eof),
                     )
                     .await;
                 }
@@ -347,10 +406,9 @@ fn initial_server_log_offset(metadata: &Metadata, started_at: SystemTime, rotati
 async fn read_new_server_log_bytes(
     path: &Path,
     cursor: &mut FileCursor,
-    context: &LogReader<'_>,
     length: u64,
     finished: bool,
-    publish: &mut impl FnMut(LogBatch),
+    mut consume: impl FnMut(&mut FileCursor, &[u8], bool) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut file = tokio::fs::File::open(path).await?;
     file.seek(SeekFrom::Start(cursor.offset)).await?;
@@ -364,10 +422,7 @@ async fn read_new_server_log_bytes(
         if read == 0 && (!eof || cursor.pending.is_empty()) {
             break;
         }
-        let batch = context
-            .commit(path, cursor, &buffer[..read], eof)
-            .map_err(io::Error::other)?;
-        publish(batch);
+        consume(cursor, &buffer[..read], eof)?;
         if cursor.offset >= length {
             break;
         }

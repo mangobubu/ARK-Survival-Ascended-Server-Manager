@@ -35,6 +35,8 @@
 - 实例的 **更多** 菜单会根据 Win64 目录显示 **部署 ASA Server API** 或 **更新 ASA Server API**。已停止、或启动失败且进程已退出的实例均可操作。手动安装的 API 也会被识别。实例列表会在游戏版本下方显示本机已安装的 API 版本，检测到 API 文件但无法确认版本时显示「API 版本未识别」。启动时使用 `AsaApiLoader.exe`，安装了官方 `version.dll` 加载器时则由游戏进程加载。更新保留现有 API 和插件的 `config.json`，按版本复用 `cache/asa-server-api` 中的下载包。[ASA Server API 官方资源](https://ark-server-api.com/resources/asa-server-api.31/)
 - **进程控制**：启动 ASA 服务端可执行文件，捕获 stdout/stderr，停止时优先通过 RCON 保存世界。
 - **日志与状态事件**：玩家加入或退出时，管理器在「应用日志」和对应实例的「服务端窗口日志」各显示一条中文提示。右侧「游戏日志文件」可查看 ASA 写入文件的原文。Rust 后台推送 `asa:log-line` 和 `asa:instance-status` 事件，主窗口实时刷新。
+- 「服务端窗口日志」也显示 ASA 写入游戏日志的玩家死亡、驯服生物死亡、冷冻入仓、部落操作和管理员命令。可在实例的日志配置中启用游戏日志及部落日志输出。[ASA 服务端配置](https://ark.wiki.gg/wiki/Server_configuration)
+- **RCON 历史**随实例采集。独立进程在 ASA 启动完成后自动连接，退出管理器仍会继续记录，实例停止后结束。通过「更多 → RCON管理」可在开服或停服时翻阅游戏事件、管理命令及回包。历史保存在管理器数据目录的 `rcon-logs/<实例 ID 的 SHA-256>/history.jsonl`，手动清空只影响当前实例。
 - **备份与导入导出**：压缩 `ShooterGame/Saved`，支持实例/集群 JSON 导出与导入。
 - **迁移旧管理器配置**：在「快捷操作 → 批量导入 .profile」选择 Profiles 文件夹或多份配置。预览会核对 ASA 安装目录中的 INI、地图存档和启动日志，仅列出需要补填或选择来源的项目。确认导入会将配置写回原服务端目录，请先停止所选旧服。重复导入会跳过已登记的目录。
 

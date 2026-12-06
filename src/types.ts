@@ -288,6 +288,28 @@ export interface LogClearScope {
   serverLogKind?: NonNullable<LogLine['serverLogKind']> | null
 }
 
+export interface RconEntry {
+  timestamp: number
+  kind: 'system' | 'success' | 'command' | 'response' | 'game' | 'error'
+  message: string
+}
+
+export interface RconCursor {
+  generation: string
+  offset: number
+}
+
+export interface RconHistoryPage {
+  entries: RconEntry[]
+  cursor: RconCursor
+  reset: boolean
+  hasMore: boolean
+  connected: boolean
+  status: ServerStatus
+  name: string
+  rconPort: number
+}
+
 export interface JobProgress {
   jobId: string
   instanceId: string | null

@@ -43,7 +43,10 @@ mod models;
 mod path_security;
 mod profile_import;
 mod rcon;
+mod rcon_history;
 mod rcon_players;
+#[cfg(windows)]
+mod rcon_recorder;
 mod reverse_proxy;
 mod reverse_proxy_admin;
 mod reverse_proxy_config;
@@ -94,6 +97,15 @@ fn app_version() -> &'static str {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(rcon_recorder::ARGUMENT))
+    {
+        if let Err(error) = rcon_recorder::run() {
+            eprintln!("RCON 采集失败：{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -189,6 +201,8 @@ pub fn run() {
             commands::restart_instance,
             commands::refresh_instance_status,
             commands::execute_rcon_command,
+            commands::query_rcon_history,
+            commands::clear_rcon_history,
             commands::query_logs,
             commands::clear_logs,
             commands::clear_scoped_logs,
