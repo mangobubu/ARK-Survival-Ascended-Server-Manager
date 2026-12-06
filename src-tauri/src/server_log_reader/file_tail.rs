@@ -1,41 +1,55 @@
-use super::{SERVER_LOG_POLL_INTERVAL, ServerLogLineContext, append_log_bytes};
+use super::{LogBatch, LogReader};
 use crate::{
-    app_state::AppRuntime,
+    app_state::{AppRuntime, ServerSession},
     ark_config,
     asa_server_api::is_api_log,
     models::{ServerInstance, ServerLogKind},
-    server_log::SharedServerLogDeduper,
     server_version::is_server_log_candidate,
 };
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    fs::Metadata,
-    io::SeekFrom,
+    fs::{File, Metadata},
+    io::{self, SeekFrom},
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tauri::AppHandle;
-use tokio::{
-    io::{AsyncReadExt, AsyncSeekExt},
-    time::{MissedTickBehavior, interval},
-};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 const SERVER_LOG_INITIAL_BACKFILL_LIMIT: u64 = 512 * 1024;
 const FILE_LOG_READ_BUFFER_BYTES: usize = 8192;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum LogDirectory {
+pub(super) enum LogDirectory {
     Game,
     ArkApi,
     CurseForge,
+    Console,
 }
 
 impl LogDirectory {
-    fn label(self) -> Option<&'static str> {
+    pub(super) fn label(self) -> Option<&'static str> {
         match self {
-            Self::Game => None,
+            Self::Game | Self::Console => None,
             Self::ArkApi => Some("ArkApi"),
             Self::CurseForge => Some("CFCore"),
+        }
+    }
+
+    pub(super) fn kind(self) -> ServerLogKind {
+        if self == Self::Console {
+            ServerLogKind::Console
+        } else {
+            ServerLogKind::File
+        }
+    }
+
+    pub(super) fn level(self, path: &Path) -> &'static str {
+        if self == Self::Console && path.ends_with("stderr.log") {
+            "error"
+        } else {
+            "info"
         }
     }
 
@@ -45,35 +59,51 @@ impl LogDirectory {
             Self::Game => ark_config::saved_dir(instance).join("Logs"),
             Self::ArkApi => bin.join("logs"),
             Self::CurseForge => bin.join("ShooterGame/ModsUserData/logs"),
+            Self::Console => unreachable!("控制台文件位于管理器数据目录"),
         }
     }
 
     fn accepts(self, path: &Path) -> bool {
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("");
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         match self {
             Self::Game => {
                 is_server_log_candidate(path) && !name.to_ascii_lowercase().contains("-backup-")
             }
             Self::ArkApi => is_api_log(name),
             Self::CurseForge => name.starts_with("game_83374_") && name.ends_with(".log"),
+            Self::Console => matches!(name, "stdout.log" | "stderr.log"),
         }
     }
 }
 
-#[derive(Default)]
-pub(crate) struct LogFileCursors(HashMap<PathBuf, FileCursor>);
+fn console_directory(runtime: &AppRuntime, id: &str) -> PathBuf {
+    runtime
+        .data_dir()
+        .join("runtime-logs")
+        .join(format!("{:x}", Sha256::digest(id.as_bytes())))
+}
 
-struct FileCursor {
+pub(crate) fn open_console_output(runtime: &AppRuntime, id: &str) -> io::Result<(File, File)> {
+    let dir = console_directory(runtime, id);
+    std::fs::create_dir_all(&dir)?;
+    Ok((
+        File::create(dir.join("stdout.log"))?,
+        File::create(dir.join("stderr.log"))?,
+    ))
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct LogFileCursors(pub(super) HashMap<PathBuf, FileCursor>);
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct FileCursor {
     created: Option<SystemTime>,
-    offset: u64,
-    pending: Vec<u8>,
+    pub(super) offset: u64,
+    pub(super) pending: Vec<u8>,
 }
 
 impl FileCursor {
-    fn new(metadata: &Metadata, offset: u64) -> Self {
+    pub(super) fn new(metadata: &Metadata, offset: u64) -> Self {
         Self {
             created: metadata.created().ok(),
             offset,
@@ -82,23 +112,97 @@ impl FileCursor {
     }
 }
 
+const GAME_DIRECTORIES: [LogDirectory; 3] = [
+    LogDirectory::Game,
+    LogDirectory::ArkApi,
+    LogDirectory::CurseForge,
+];
+
 impl LogFileCursors {
-    pub(crate) fn before_game_start(instance: &ServerInstance) -> Self {
-        // 启动前可能未能清空某个旧文件，从当时的末尾开始才是本次进程的输出。
-        let mut offsets = Self::default();
-        if let Ok(entries) = std::fs::read_dir(LogDirectory::Game.path(instance)) {
+    #[cfg(windows)]
+    pub(crate) fn from_legacy(
+        instance: &ServerInstance,
+        started_at: SystemTime,
+        history: &[crate::models::LogLine],
+    ) -> Self {
+        use crate::models::LogSource;
+        use std::collections::HashSet;
+        use std::io::{BufRead, BufReader};
+        let known: HashSet<&str> = history
+            .iter()
+            .filter(|l| l.instance == instance.name && l.source == LogSource::Server)
+            .map(|l| l.message.as_str())
+            .collect();
+        let mut cursors = Self::default();
+        for source in GAME_DIRECTORIES {
+            let Ok(entries) = std::fs::read_dir(source.path(instance)) else {
+                continue;
+            };
             for entry in entries.flatten() {
                 let path = entry.path();
-                if LogDirectory::Game.accepts(&path)
-                    && let Ok(metadata) = entry.metadata()
+                if !source.accepts(&path) {
+                    continue;
+                }
+                let Ok(metadata) = entry.metadata() else {
+                    continue;
+                };
+                if !metadata.is_file() {
+                    continue;
+                }
+                let mut cursor = FileCursor::new(&metadata, 0);
+                if metadata.modified().is_ok_and(|t| t < started_at) {
+                    cursor.offset = metadata.len();
+                } else if !known.is_empty()
+                    && let Ok(file) = File::open(&path)
                 {
-                    offsets
-                        .0
-                        .insert(path, FileCursor::new(&metadata, metadata.len()));
+                    // 旧版仅保存文本。以文件中已收录的完整行作为首次迁移的锚点。
+                    // 启动中的实例从本轮文件重读，确保升级恰逢启动完成时也能确认就绪。
+                    if instance.status != crate::models::ServerStatus::Starting {
+                        let mut reader = BufReader::new(std::io::Read::take(file, metadata.len()));
+                        let mut buffer = Vec::new();
+                        let mut pos = 0;
+                        while let Ok(n) = reader.read_until(b'\n', &mut buffer) {
+                            if n == 0 {
+                                break;
+                            }
+                            pos += n as u64;
+                            let text = String::from_utf8_lossy(&buffer);
+                            let text = text.trim();
+                            let matched = source.label().map_or_else(
+                                || known.contains(text),
+                                |label| known.contains(format!("[{label}] {text}").as_str()),
+                            );
+                            if matched && buffer.ends_with(b"\n") {
+                                cursor.offset = pos;
+                            }
+                            buffer.clear();
+                        }
+                    }
+                }
+                cursors.0.insert(path, cursor);
+            }
+        }
+        cursors
+    }
+
+    pub(crate) fn before_game_start(instance: &ServerInstance) -> Self {
+        let mut cursors = Self::default();
+        for source in GAME_DIRECTORIES {
+            if let Ok(entries) = std::fs::read_dir(source.path(instance)) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if source.accepts(&path)
+                        && let Ok(metadata) = entry.metadata()
+                        && metadata.is_file()
+                    {
+                        cursors
+                            .0
+                            .insert(path, FileCursor::new(&metadata, metadata.len()));
+                    }
                 }
             }
         }
-        offsets
+        cursors
     }
 
     fn cursor(
@@ -108,17 +212,23 @@ impl LogFileCursors {
         source: LogDirectory,
         started_at: SystemTime,
     ) -> &mut FileCursor {
-        let rotation = !self.0.is_empty();
+        let rotation = self.0.keys().any(|other| other.parent() == path.parent());
         let cursor = self.0.entry(path.to_owned()).or_insert_with(|| {
             let offset = match source {
-                LogDirectory::Game
-                    if metadata
-                        .modified()
-                        .is_ok_and(|modified| modified < started_at) =>
+                LogDirectory::Console => 0,
+                _ if metadata
+                    .modified()
+                    .is_ok_and(|modified| modified < started_at) =>
                 {
                     metadata.len()
                 }
                 LogDirectory::Game => 0,
+                _ if metadata
+                    .created()
+                    .is_ok_and(|created| created >= started_at) =>
+                {
+                    0
+                }
                 _ => initial_server_log_offset(metadata, started_at, rotation),
             };
             FileCursor::new(metadata, offset)
@@ -130,63 +240,63 @@ impl LogFileCursors {
     }
 }
 
-pub(crate) fn attach_server_log_file_reader(
-    app: &AppHandle,
-    runtime: &AppRuntime,
-    instance: &ServerInstance,
-    deduper: SharedServerLogDeduper,
+pub(crate) struct InstanceLogReader {
+    directories: Vec<(LogDirectory, PathBuf)>,
+    cursors: LogFileCursors,
     started_at: SystemTime,
-    game_logs: LogFileCursors,
-) {
-    for (source, cursors) in [
-        (LogDirectory::Game, game_logs),
-        (LogDirectory::ArkApi, LogFileCursors::default()),
-        (LogDirectory::CurseForge, LogFileCursors::default()),
-    ] {
-        tokio::spawn(tail_server_log_directory(
-            app.clone(),
-            runtime.clone(),
-            instance.clone(),
-            source,
-            deduper.clone(),
-            started_at,
-            cursors,
-        ));
-    }
 }
 
-async fn tail_server_log_directory(
-    app: AppHandle,
-    runtime: AppRuntime,
-    instance: ServerInstance,
-    source: LogDirectory,
-    deduper: SharedServerLogDeduper,
-    watch_started_at: SystemTime,
-    mut cursors: LogFileCursors,
-) {
-    let log_dir = source.path(&instance);
-    let mut ticker = interval(SERVER_LOG_POLL_INTERVAL);
-    ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let context = ServerLogLineContext {
-        app: &app,
-        runtime: &runtime,
-        instance_id: &instance.id,
-        instance_name: &instance.name,
-        started_at: watch_started_at,
-        deduper: &deduper,
-        source_label: source.label(),
-    };
-
-    loop {
-        ticker.tick().await;
-        if !runtime.is_instance_process_tracked(&instance.id, watch_started_at) {
-            break;
+impl InstanceLogReader {
+    pub(crate) fn new(
+        runtime: &AppRuntime,
+        instance: &ServerInstance,
+        session: ServerSession,
+    ) -> Self {
+        let mut directories = Vec::new();
+        if session.capture_console {
+            directories.push((
+                LogDirectory::Console,
+                console_directory(runtime, &instance.id),
+            ));
         }
+        directories.extend(GAME_DIRECTORIES.map(|source| (source, source.path(instance))));
+        Self {
+            directories,
+            cursors: session.cursors,
+            started_at: session.started_at,
+        }
+    }
 
-        for (path, metadata) in server_log_files(&log_dir, source, watch_started_at).await {
-            let cursor = cursors.cursor(&path, &metadata, source, watch_started_at);
-            if metadata.len() > cursor.offset {
-                let _ = read_new_server_log_bytes(&path, cursor, &context).await;
+    pub(crate) async fn poll(
+        &mut self,
+        runtime: &AppRuntime,
+        id: &str,
+        finished: bool,
+        mut publish: impl FnMut(LogBatch),
+    ) {
+        for &(source, ref directory) in &self.directories {
+            let context = LogReader {
+                runtime,
+                id,
+                started_at: self.started_at,
+                source,
+                finished,
+            };
+            for (path, metadata) in server_log_files(directory, source, self.started_at).await {
+                let cursor = self
+                    .cursors
+                    .cursor(&path, &metadata, source, self.started_at);
+                if metadata.len() > cursor.offset || (finished && !cursor.pending.is_empty()) {
+                    let _ = read_new_server_log_bytes(
+                        &path,
+                        cursor,
+                        &context,
+                        metadata.len(),
+                        finished,
+                        &mut publish,
+                    )
+                    .await;
+                }
             }
         }
     }
@@ -197,82 +307,70 @@ async fn server_log_files(
     source: LogDirectory,
     started_at: SystemTime,
 ) -> Vec<(PathBuf, Metadata)> {
-    let mut files = Vec::new();
     let Ok(mut entries) = tokio::fs::read_dir(log_dir).await else {
-        return files;
+        return vec![];
     };
-
+    let mut files = Vec::new();
     while let Ok(Some(entry)) = entries.next_entry().await {
         let path = entry.path();
-        if !source.accepts(&path) {
-            continue;
+        // Windows 的目录项可能仍报告写入句柄打开时的大小，实时读取以文件句柄为准。
+        if source.accepts(&path)
+            && let Ok(file) = tokio::fs::File::open(&path).await
+            && let Ok(metadata) = file.metadata().await
+            && metadata.is_file()
+            && (matches!(source, LogDirectory::Game | LogDirectory::Console)
+                || metadata.modified().unwrap_or(UNIX_EPOCH) >= started_at)
+        {
+            files.push((path, metadata));
         }
-        let Ok(metadata) = entry.metadata().await else {
-            continue;
-        };
-        if !metadata.is_file() {
-            continue;
-        }
-        if source != LogDirectory::Game && metadata.modified().unwrap_or(UNIX_EPOCH) < started_at {
-            continue;
-        }
-        files.push((path, metadata));
     }
-    if source == LogDirectory::Game {
-        return files;
-    }
+    files.sort_by_key(|(_, meta)| meta.modified().unwrap_or(UNIX_EPOCH));
     files
-        .into_iter()
-        .max_by_key(|(_, metadata)| metadata.modified().unwrap_or(UNIX_EPOCH))
-        .into_iter()
-        .collect()
 }
 
-fn initial_server_log_offset(
-    metadata: &std::fs::Metadata,
-    watch_started_at: SystemTime,
-    is_rotation: bool,
-) -> u64 {
-    if is_rotation {
-        return 0;
+fn initial_server_log_offset(metadata: &Metadata, started_at: SystemTime, rotation: bool) -> u64 {
+    if rotation
+        || (metadata.len() <= SERVER_LOG_INITIAL_BACKFILL_LIMIT
+            && metadata.modified().is_ok_and(|modified| {
+                modified
+                    >= started_at
+                        .checked_sub(Duration::from_secs(2))
+                        .unwrap_or(started_at)
+            }))
+    {
+        0
+    } else {
+        metadata.len()
     }
-    if metadata.len() <= SERVER_LOG_INITIAL_BACKFILL_LIMIT {
-        let threshold = watch_started_at
-            .checked_sub(Duration::from_secs(2))
-            .unwrap_or(watch_started_at);
-        if metadata
-            .modified()
-            .map(|modified| modified >= threshold)
-            .unwrap_or(false)
-        {
-            return 0;
-        }
-    }
-    metadata.len()
 }
 
 async fn read_new_server_log_bytes(
     path: &Path,
     cursor: &mut FileCursor,
-    context: &ServerLogLineContext<'_>,
-) -> std::io::Result<()> {
+    context: &LogReader<'_>,
+    length: u64,
+    finished: bool,
+    publish: &mut impl FnMut(LogBatch),
+) -> io::Result<()> {
     let mut file = tokio::fs::File::open(path).await?;
     file.seek(SeekFrom::Start(cursor.offset)).await?;
-
     let mut buffer = [0_u8; FILE_LOG_READ_BUFFER_BYTES];
     loop {
-        let read = file.read(&mut buffer).await?;
-        if read == 0 {
+        let count = length
+            .saturating_sub(cursor.offset)
+            .min(buffer.len() as u64) as usize;
+        let read = file.read(&mut buffer[..count]).await?;
+        let eof = finished && cursor.offset + read as u64 >= length;
+        if read == 0 && (!eof || cursor.pending.is_empty()) {
             break;
         }
-        cursor.offset += read as u64;
-        append_log_bytes(
-            context,
-            &mut cursor.pending,
-            &buffer[..read],
-            "info",
-            ServerLogKind::File,
-        );
+        let batch = context
+            .commit(path, cursor, &buffer[..read], eof)
+            .map_err(io::Error::other)?;
+        publish(batch);
+        if cursor.offset >= length {
+            break;
+        }
     }
     Ok(())
 }

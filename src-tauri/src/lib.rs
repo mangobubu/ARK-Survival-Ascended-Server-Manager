@@ -107,6 +107,12 @@ pub fn run() {
             app.manage(reverse_proxy::ReverseProxyManager::default());
             app.manage(web_server::WebServerManager::default());
             app.manage(runtime.clone());
+            #[cfg(windows)]
+            tauri::async_runtime::block_on(server_lifecycle::recover_running_instances(
+                app.handle(),
+                &runtime,
+            ))
+            .map_err(Box::<dyn std::error::Error>::from)?;
             window_controls::setup_window_controls(app, &runtime)
                 .map_err(Box::<dyn std::error::Error>::from)?;
             let web_ready = if initial_settings.web_management_enabled {

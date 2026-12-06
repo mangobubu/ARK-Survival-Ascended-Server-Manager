@@ -1,6 +1,6 @@
 [package]
 name = "asa-server-manager"
-version = "0.4.6"
+version = "0.4.7"
 description = "ARK: Survival Ascended server manager prototype"
 authors = ["ASA Server Manager"]
 edition = "2024"
@@ -39,3 +39,6 @@ tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
 ipconfig = { version = "0.3.4", default-features = false }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Graphics_Gdi", "Win32_System_LibraryLoader"] }

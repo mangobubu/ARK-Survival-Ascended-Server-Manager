@@ -20,6 +20,7 @@ pub(crate) async fn execute_rcon_command(
     instance_id: String,
     command: String,
 ) -> Result<String, String> {
+    runtime.check_recovery(&instance_id)?;
     let instance = runtime.get_instance(&instance_id)?;
     if matches!(instance.status, ServerStatus::Stopped | ServerStatus::Error) {
         return Err(format!(
@@ -77,6 +78,9 @@ pub(crate) async fn refresh_instance_players(
     runtime: &AppRuntime,
     instance: ServerInstance,
 ) -> Result<ServerInstance, String> {
+    if runtime.check_recovery(&instance.id).is_err() {
+        return Ok(instance);
+    }
     if matches!(instance.status, ServerStatus::Stopped | ServerStatus::Error) {
         let left_players = runtime.clear_online_players(&instance.id)?;
         emit_player_logs(
@@ -119,23 +123,15 @@ pub(crate) async fn refresh_instance_players(
     {
         Ok(Ok(response)) => {
             let players = parse_list_players(&response);
-            let player_count = players.len() as u32;
-            let changes = runtime.reconcile_online_players(&instance.id, players)?;
-            emit_player_logs(
-                app,
-                runtime,
-                &instance.name,
-                changes.joined,
-                PlayerServerEventKind::Joined,
-            );
-            emit_player_logs(
-                app,
-                runtime,
-                &instance.name,
-                changes.left,
-                PlayerServerEventKind::Left,
-            );
-            runtime.update_instance_players(&instance.id, player_count)
+            let (updated, logs) = runtime.apply_player_snapshot(&instance, players)?;
+            for line in logs {
+                crate::command_events::publish_sync_event_best_effort(
+                    app,
+                    crate::sync_events::LOG_LINE_EVENT,
+                    line,
+                );
+            }
+            Ok(updated)
         }
         Ok(Err(_)) | Err(_) => Ok(instance),
     }

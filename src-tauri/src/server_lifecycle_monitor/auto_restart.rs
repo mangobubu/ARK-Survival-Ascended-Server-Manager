@@ -25,7 +25,10 @@ pub(crate) fn should_auto_restart_after_exit(
         .unwrap_or(false)
 }
 
-fn should_auto_restart_after_crash(runtime: &AppRuntime, instance: &ServerInstance) -> bool {
+pub(crate) fn should_auto_restart_after_crash(
+    runtime: &AppRuntime,
+    instance: &ServerInstance,
+) -> bool {
     let Ok(settings) = runtime.settings() else {
         return false;
     };

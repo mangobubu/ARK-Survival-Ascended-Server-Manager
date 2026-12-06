@@ -1,6 +1,6 @@
 use crate::{
     app_persistence::STATE_FILE_NAME,
-    app_state::ManagerData,
+    app_state::{InstancePlayerPresence, ManagerData, ServerSession},
     models::{GlobalSettings, LogLine, ModItem, ServerInstance},
 };
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,10 @@ pub(super) struct ManagerStateFile {
     pub(super) mods: HashMap<String, Vec<ModItem>>,
     #[serde(default)]
     pub(super) logs: Vec<LogLine>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub(super) server_sessions: HashMap<String, ServerSession>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub(super) online_players: HashMap<String, InstancePlayerPresence>,
 }
 
 pub(super) fn read_state_file(data_dir: &Path) -> Result<ManagerStateFile, String> {
@@ -43,6 +47,8 @@ pub(super) fn write_state_file(data_dir: &Path, data: &ManagerData) -> Result<()
         configs: data.configs.clone(),
         mods: data.mods.clone(),
         logs: data.logs.clone(),
+        server_sessions: data.server_sessions.clone(),
+        online_players: data.online_players.clone(),
     };
     let content = serde_json::to_string_pretty(&state)
         .map_err(|error| format!("无法序列化管理器状态：{error}"))?;

@@ -2,7 +2,7 @@ use crate::rcon_players::{RconPlayer, split_player_identity};
 use regex::Regex;
 use std::sync::LazyLock;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum PlayerServerEventKind {
     Joined,
     Left,

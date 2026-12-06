@@ -69,6 +69,8 @@ impl AppRuntime {
             let removed = data.instances.remove(index);
             data.configs.remove(instance_id);
             data.mods.remove(instance_id);
+            data.server_sessions.remove(instance_id);
+            data.online_players.remove(instance_id);
             removed
         };
         self.persist()?;

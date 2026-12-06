@@ -4,7 +4,7 @@ use crate::{
     rcon_players::RconPlayer,
     server_player_events::{PlayerServerEvent, PlayerServerEventKind},
 };
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PlayerPresenceChanges {
@@ -12,8 +12,8 @@ pub(crate) struct PlayerPresenceChanges {
     pub(crate) left: Vec<RconPlayer>,
 }
 
-#[derive(Default)]
-pub(super) struct InstancePlayerPresence {
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct InstancePlayerPresence {
     online: Vec<RconPlayer>,
     has_rcon_snapshot: bool,
     // 首次 RCON 快照只建立在线名单。实际收到的进退提示单独去重。
@@ -41,27 +41,19 @@ impl InstancePlayerPresence {
         self.last_events.push_back((player.clone(), kind));
         true
     }
-}
 
-impl AppRuntime {
-    pub(crate) fn reconcile_online_players(
-        &self,
-        instance_id: &str,
-        players: Vec<RconPlayer>,
-    ) -> Result<PlayerPresenceChanges, String> {
-        let mut snapshots = self.lock_online_players()?;
-        let presence = snapshots.entry(instance_id.to_string()).or_default();
-        let previous = std::mem::replace(&mut presence.online, players);
-        let had_rcon_snapshot = std::mem::replace(&mut presence.has_rcon_snapshot, true);
+    fn reconcile(&mut self, players: Vec<RconPlayer>) -> PlayerPresenceChanges {
+        let previous = std::mem::replace(&mut self.online, players);
+        let had_rcon_snapshot = std::mem::replace(&mut self.has_rcon_snapshot, true);
         let previously_observed = |player: &RconPlayer| {
             had_rcon_snapshot
-                || presence
+                || self
                     .last_events
                     .iter()
                     .any(|(known, _)| known.matches(player))
         };
         let mut changes = PlayerPresenceChanges {
-            joined: presence
+            joined: self
                 .online
                 .iter()
                 .filter(|player| {
@@ -71,57 +63,123 @@ impl AppRuntime {
                 .collect(),
             left: previous
                 .into_iter()
-                .filter(|player| !contains_same_player(&presence.online, player))
+                .filter(|player| !contains_same_player(&self.online, player))
                 .collect(),
         };
         changes
             .joined
-            .retain(|player| presence.record_event(player, PlayerServerEventKind::Joined));
+            .retain(|player| self.record_event(player, PlayerServerEventKind::Joined));
         changes
             .left
-            .retain(|player| presence.record_event(player, PlayerServerEventKind::Left));
-        Ok(changes)
+            .retain(|player| self.record_event(player, PlayerServerEventKind::Left));
+        changes
     }
 
-    pub(crate) fn clear_online_players(
-        &self,
-        instance_id: &str,
-    ) -> Result<Vec<RconPlayer>, String> {
-        Ok(self
-            .lock_online_players()?
-            .remove(instance_id)
-            .map(|presence| presence.online)
-            .unwrap_or_default())
-    }
-
-    pub(crate) fn record_player_log_event(
-        &self,
-        instance_id: &str,
-        event: &PlayerServerEvent,
-    ) -> Result<bool, String> {
+    pub(crate) fn record_log(&mut self, event: &PlayerServerEvent) -> bool {
         let player = &event.player;
-        let mut snapshots = self.lock_online_players()?;
-        let presence = snapshots.entry(instance_id.to_string()).or_default();
-        let emit = presence.record_event(player, event.kind);
+        let emit = self.record_event(player, event.kind);
         match event.kind {
             PlayerServerEventKind::Joined => {
-                if !contains_same_player(&presence.online, player) {
-                    presence.online.push(player.clone());
+                if !contains_same_player(&self.online, player) {
+                    self.online.push(player.clone());
                 }
             }
             PlayerServerEventKind::Left => {
-                presence.online.retain(|current| !current.matches(player));
+                self.online.retain(|current| !current.matches(player));
             }
         }
-        Ok(emit)
+        emit
+    }
+}
+
+impl AppRuntime {
+    pub(crate) fn apply_player_snapshot(
+        &self,
+        expected: &crate::models::ServerInstance,
+        players: Vec<RconPlayer>,
+    ) -> Result<(crate::models::ServerInstance, Vec<crate::models::LogLine>), String> {
+        use crate::{app_logs::push_instance_status_logs, models::ServerStatus};
+        let count = players.len() as u32;
+        let mut data = self.lock()?;
+        let index = data
+            .instances
+            .iter()
+            .position(|i| i.id == expected.id)
+            .ok_or_else(|| format!("未找到实例：{}", expected.id))?;
+        let current = &data.instances[index];
+        if current.status != ServerStatus::Running
+            || current.pid != expected.pid
+            || (current.players == count
+                && data
+                    .online_players
+                    .get(&expected.id)
+                    .is_some_and(|p| p.has_rcon_snapshot && p.online == players))
+        {
+            return Ok((current.clone(), vec![]));
+        }
+        let mut next = data.clone();
+        let changes = next
+            .online_players
+            .entry(expected.id.clone())
+            .or_default()
+            .reconcile(players);
+        next.instances[index].players = count;
+        let updated = next.instances[index].clone();
+        let mut logs = Vec::new();
+        for (players, kind) in [
+            (changes.joined, PlayerServerEventKind::Joined),
+            (changes.left, PlayerServerEventKind::Left),
+        ] {
+            for player in players {
+                let event = PlayerServerEvent { player, kind };
+                logs.extend(push_instance_status_logs(
+                    &mut next,
+                    &updated.name,
+                    event.level(),
+                    &event.message(),
+                    None,
+                ));
+            }
+        }
+        crate::app_persistence::write_data(&self.data_dir, &next)?;
+        *data = next;
+        Ok((updated, logs))
     }
 
-    fn lock_online_players(
+    #[cfg(test)]
+    pub(crate) fn reconcile_online_players(
         &self,
-    ) -> Result<std::sync::MutexGuard<'_, HashMap<String, InstancePlayerPresence>>, String> {
-        self.online_players
-            .lock()
-            .map_err(|_| "在线玩家状态锁已损坏".to_string())
+        id: &str,
+        players: Vec<RconPlayer>,
+    ) -> Result<PlayerPresenceChanges, String> {
+        let mut data = self.lock()?;
+        let presence = data.online_players.entry(id.to_string()).or_default();
+        if presence.has_rcon_snapshot && presence.online == players {
+            return Ok(PlayerPresenceChanges::default());
+        }
+        let changes = presence.reconcile(players);
+        drop(data);
+        self.persist()?;
+        Ok(changes)
+    }
+
+    pub(crate) fn clear_online_players(&self, id: &str) -> Result<Vec<RconPlayer>, String> {
+        let removed = self.lock()?.online_players.remove(id);
+        if let Some(presence) = removed {
+            self.persist()?;
+            return Ok(presence.online);
+        }
+        Ok(Vec::new())
+    }
+
+    #[cfg(test)]
+    fn record_player_log_event(&self, id: &str, event: &PlayerServerEvent) -> Result<bool, String> {
+        Ok(self
+            .lock()?
+            .online_players
+            .entry(id.to_string())
+            .or_default()
+            .record_log(event))
     }
 }
 
@@ -132,26 +190,12 @@ fn contains_same_player(players: &[RconPlayer], target: &RconPlayer) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app_state::ManagerData;
-    use std::collections::HashSet;
-    use std::sync::{Arc, Mutex};
-
-    fn test_runtime() -> AppRuntime {
-        AppRuntime {
-            data_dir: Arc::new(std::env::temp_dir()),
-            api_versions: Arc::default(),
-            data: Arc::new(Mutex::new(ManagerData::default())),
-            processes: Arc::new(Mutex::new(HashMap::new())),
-            configuration_operation: Arc::new(Mutex::new(false)),
-            lifecycle_operations: Arc::new(Mutex::new(HashSet::new())),
-            update_cancels: Arc::new(Mutex::new(HashMap::new())),
-            online_players: Arc::new(Mutex::new(HashMap::new())),
-        }
-    }
+    use crate::app_state::tests::test_runtime;
 
     #[test]
     fn 首次同步在线玩家只建立基线不写入进出事件() {
-        let runtime = test_runtime();
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(dir.path());
         let changes = runtime
             .reconcile_online_players(
                 "island",
@@ -168,7 +212,8 @@ mod tests {
 
     #[test]
     fn 后续同步能识别新增和退出玩家() {
-        let runtime = test_runtime();
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(dir.path());
         runtime
             .reconcile_online_players(
                 "island",
@@ -195,7 +240,8 @@ mod tests {
 
     #[test]
     fn 先从服务端日志记录的玩家不会被后续_rcon_id_补全重复识别为加入() {
-        let runtime = test_runtime();
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(dir.path());
         assert!(
             runtime
                 .record_player_log_event(
@@ -218,7 +264,8 @@ mod tests {
 
     #[test]
     fn 首轮名单不吞掉真实加入且两种来源只报告一次进退() {
-        let runtime = test_runtime();
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(dir.path());
         let player = RconPlayer::new("ManGo", "test-id");
         let poll = |players| runtime.reconcile_online_players("island", players).unwrap();
         let log = |kind| {
@@ -251,7 +298,8 @@ mod tests {
 
     #[test]
     fn 同名不同账号分别记录且游戏与_rcon_按账号去重() {
-        let runtime = test_runtime();
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(dir.path());
         let first = RconPlayer::new("Human", "account-a");
         let second = RconPlayer::new("Human", "account-b");
         runtime.reconcile_online_players("island", vec![]).unwrap();
@@ -276,7 +324,8 @@ mod tests {
 
     #[test]
     fn 单独出现的退出日志只报告一次且不影响其他实例() {
-        let runtime = test_runtime();
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(dir.path());
         let event = PlayerServerEvent {
             player: RconPlayer::name_only("ManGo"),
             kind: PlayerServerEventKind::Left,

@@ -17,11 +17,12 @@ use tokio::{
 };
 
 #[cfg(windows)]
-use windows_sys::Win32::Foundation::CloseHandle;
+use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
 #[cfg(windows)]
 use windows_sys::Win32::System::Threading::{
     GetExitCodeProcess, GetProcessIoCounters, IO_COUNTERS, OpenProcess,
-    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW,
+    WaitForSingleObject,
 };
 
 #[cfg(windows)]
@@ -129,30 +130,22 @@ pub(crate) fn process_is_running(_pid: u32) -> Result<bool, String> {
 }
 
 #[cfg(windows)]
-pub(crate) fn process_matches_executable(pid: u32, expected: &Path) -> Result<bool, String> {
-    Ok(open_matching_process(pid, expected)?.is_some())
-}
-
-#[cfg(not(windows))]
-pub(crate) fn process_matches_executable(
-    _pid: u32,
-    _expected: &std::path::Path,
-) -> Result<bool, String> {
-    Ok(false)
-}
-
-#[cfg(windows)]
 pub(crate) fn open_matching_process(
     pid: u32,
     expected: &Path,
 ) -> Result<Option<OwnedHandle>, String> {
     unsafe {
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        let handle = OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            0,
+            pid,
+        );
         if handle.is_null() {
-            return Err(format!(
-                "无法打开进程 PID {pid} 核验可执行文件：{}",
-                std::io::Error::last_os_error()
-            ));
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER_CODE) {
+                return Ok(None);
+            }
+            return Err(format!("无法打开进程 PID {pid} 核验可执行文件：{error}"));
         }
 
         let handle = OwnedHandle::from_raw_handle(handle);
@@ -162,6 +155,10 @@ pub(crate) fn open_matching_process(
             == 0
         {
             let error = std::io::Error::last_os_error();
+            // 枚举与路径查询之间进程可以退出。已退出的句柄有时返回 ACCESS_DENIED。
+            if WaitForSingleObject(handle.as_raw_handle(), 100) == WAIT_OBJECT_0 {
+                return Ok(None);
+            }
             return Err(format!("无法读取进程 PID {pid} 的可执行文件路径：{error}"));
         }
         if length == 0 {
@@ -341,7 +338,11 @@ mod tests {
 
         assert!(process_is_running(pid).expect("检查测试子进程状态"));
         assert!(process_is_running(descendant_pid).expect("检查进程树测试子进程状态"));
-        assert!(process_matches_executable(pid, &test_executable).expect("核验测试子进程路径"));
+        assert!(
+            open_matching_process(pid, &test_executable)
+                .expect("核验测试子进程路径")
+                .is_some()
+        );
 
         kill_process_tree(pid).await.expect("终止测试子进程");
         let exit_status = timeout(Duration::from_secs(2), child.wait())

@@ -23,24 +23,28 @@ mod logs;
 mod paths;
 mod player_presence;
 mod runtime_tasks;
+mod server_sessions;
 mod time;
 
 use crate::asa_server_process::TrackedServerProcess;
 use paths::resolve_app_data_dir;
-use player_presence::InstancePlayerPresence;
+pub(crate) use player_presence::InstancePlayerPresence;
 pub(crate) use runtime_tasks::UpdateOperationGuard;
+pub(crate) use server_sessions::ServerSession;
 pub use time::{current_time_text, current_timestamp_text, now_millis};
 
 #[derive(Clone)]
 pub struct AppRuntime {
     data_dir: Arc<PathBuf>,
+    #[cfg(windows)]
+    _data_lock: Option<Arc<fs::File>>,
+    recovery_errors: Arc<Mutex<HashMap<String, String>>>,
     api_versions: Arc<InstalledApiVersions>,
     data: Arc<Mutex<ManagerData>>,
     processes: Arc<Mutex<HashMap<String, TrackedServerProcess>>>,
     configuration_operation: Arc<Mutex<bool>>,
     lifecycle_operations: Arc<Mutex<HashSet<String>>>,
     update_cancels: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
-    online_players: Arc<Mutex<HashMap<String, InstancePlayerPresence>>>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -51,13 +55,33 @@ pub struct ManagerData {
     pub configs: HashMap<String, Value>,
     pub mods: HashMap<String, Vec<ModItem>>,
     pub logs: Vec<LogLine>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub(crate) server_sessions: HashMap<String, ServerSession>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub(crate) online_players: HashMap<String, InstancePlayerPresence>,
 }
 
 impl AppRuntime {
     pub fn load(app: &AppHandle) -> Result<Self, String> {
-        let data_dir = resolve_app_data_dir(app)?;
+        Self::load_directory(resolve_app_data_dir(app)?)
+    }
+
+    pub(crate) fn load_directory(data_dir: PathBuf) -> Result<Self, String> {
         fs::create_dir_all(&data_dir)
             .map_err(|error| format!("无法创建应用数据目录 {}：{error}", data_dir.display()))?;
+        #[cfg(windows)]
+        let data_lock = {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .share_mode(0)
+                .open(data_dir.join("manager.lock"))
+                .map_err(|error| {
+                    format!("无法独占管理器数据目录，若已有管理器正在运行请先退出该窗口：{error}")
+                })?
+        };
 
         let had_settings_config = settings_config_path(&data_dir).exists();
         let settings_config_needs_secret_protection =
@@ -74,13 +98,15 @@ impl AppRuntime {
         }
         Ok(Self {
             data_dir: Arc::new(data_dir),
+            #[cfg(windows)]
+            _data_lock: Some(Arc::new(data_lock)),
+            recovery_errors: Arc::default(),
             api_versions: Arc::default(),
             data: Arc::new(Mutex::new(data)),
             processes: Arc::new(Mutex::new(HashMap::new())),
             configuration_operation: Arc::new(Mutex::new(false)),
             lifecycle_operations: Arc::new(Mutex::new(HashSet::new())),
             update_cancels: Arc::new(Mutex::new(HashMap::new())),
-            online_players: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -113,7 +139,7 @@ impl AppRuntime {
         self.persist_change(|data| {
             let mut imported = 0;
             let mut skipped = 0;
-            for bundle in bundles {
+            for mut bundle in bundles {
                 if data
                     .instances
                     .iter()
@@ -122,6 +148,11 @@ impl AppRuntime {
                     skipped += 1;
                     continue;
                 }
+                // 配置包可来自另一台主机。PID 和运行意图只能来自本机启动记录。
+                bundle.instance.pid = None;
+                bundle.instance.status = crate::models::ServerStatus::Stopped;
+                bundle.instance.players = 0;
+                bundle.instance.last_error = None;
                 data.configs
                     .insert(bundle.instance.id.clone(), bundle.config);
                 data.mods.insert(bundle.instance.id.clone(), bundle.mods);
@@ -137,7 +168,7 @@ impl AppRuntime {
         write_data(&self.data_dir, &data)
     }
 
-    fn persist_change<T>(
+    pub(crate) fn persist_change<T>(
         &self,
         change: impl FnOnce(&mut ManagerData) -> Result<T, String>,
     ) -> Result<T, String> {

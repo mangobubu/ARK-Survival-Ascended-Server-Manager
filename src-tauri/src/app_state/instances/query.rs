@@ -13,6 +13,10 @@ impl AppRuntime {
         let server = asa_server_executable(Path::new(&instance.install_path));
         let api = ApiInstallation::detect(&server);
         let mut instance = with_current_server_version(instance);
+        if let Err(error) = self.check_recovery(&instance.id) {
+            instance.status = crate::models::ServerStatus::Error;
+            instance.last_error = Some(error);
+        }
         #[cfg(windows)]
         {
             instance.memory_usage_bytes = self.instance_memory_usage_bytes(&instance, &server);
@@ -38,7 +42,7 @@ impl AppRuntime {
         }
         let pid = instance.pid?;
         if let Some(process) = self.lock_processes().ok()?.get(&instance.id) {
-            if process.child.id() != Some(pid) {
+            if process.handle.id() != Some(pid) {
                 return None;
             }
             return process.working_set_bytes();

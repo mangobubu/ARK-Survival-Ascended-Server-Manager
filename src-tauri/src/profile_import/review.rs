@@ -187,10 +187,8 @@ impl Review<'_> {
 
 fn equivalent(key: &str, left: &str, right: &str) -> bool {
     match key {
-        "clusterDirOverride" if cfg!(windows) => {
-            let normalize = |s: &str| s.replace('/', "\\").trim_end_matches('\\').to_lowercase();
-            normalize(left) == normalize(right)
-        }
+        #[cfg(windows)]
+        "clusterDirOverride" => cluster_directory_key(left) == cluster_directory_key(right),
         "mapCode" | "mode" => left.eq_ignore_ascii_case(right),
         "gamePort" | "rconPort" | "maxPlayers" => {
             left == right
@@ -202,4 +200,20 @@ fn equivalent(key: &str, left: &str, right: &str) -> bool {
         }
         _ => left == right,
     }
+}
+
+#[cfg(windows)]
+fn cluster_directory_key(value: &str) -> std::path::PathBuf {
+    use crate::instance_runtime_config::{install_path_key, normalize_path_text};
+    use std::path::{Component, Prefix};
+
+    let path = normalize_path_text(value);
+    // 本机绝对路径可能含 8.3 短名。相对路径以游戏目录为基准，UNC 路径只做文本比较。
+    if path.is_absolute()
+        && let Some(Component::Prefix(prefix)) = path.components().next()
+        && matches!(prefix.kind(), Prefix::Disk(_))
+    {
+        return install_path_key(value).into();
+    }
+    path.to_string_lossy().to_lowercase().into()
 }

@@ -1,15 +1,19 @@
+#[cfg(all(test, windows))]
+mod console_tests;
 mod tracked;
 #[cfg(windows)]
 mod windows_query;
 
-pub(crate) use tracked::TrackedServerProcess;
+pub(crate) use tracked::{ProcessHandle, TrackedServerProcess};
 #[cfg(windows)]
 pub(crate) use windows_query::recovered_working_set_bytes;
 
 #[cfg(windows)]
-use std::sync::{Mutex, OnceLock};
-#[cfg(windows)]
-use std::time::Duration;
+use std::{
+    os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle},
+    sync::{Mutex, OnceLock},
+    time::Duration,
+};
 
 use tokio::process::Command;
 #[cfg(windows)]
@@ -17,15 +21,20 @@ use tokio::time::sleep;
 
 #[cfg(windows)]
 use windows_sys::Win32::{
-    Foundation::{HWND, LPARAM},
-    System::Diagnostics::Debug::{
-        GetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX,
-        SetErrorMode,
+    Foundation::WAIT_TIMEOUT,
+    System::{
+        Diagnostics::Debug::{
+            GetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX,
+            SetErrorMode,
+        },
+        Threading::{GetProcessId, WaitForSingleObject},
     },
     UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, SW_HIDE, ShowWindow,
+        FindWindowExW, GetWindowThreadProcessId, IsWindowVisible, SW_HIDE, ShowWindowAsync,
     },
 };
+#[cfg(windows)]
+use windows_sys::core::{PCWSTR, w};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -34,9 +43,9 @@ const DETACHED_PROCESS: u32 = 0x0000_0008;
 #[cfg(windows)]
 const ASA_SERVER_HIDDEN_CREATION_FLAGS: u32 = CREATE_NO_WINDOW | DETACHED_PROCESS;
 #[cfg(windows)]
-const ASA_SERVER_WINDOW_HIDE_ATTEMPTS: usize = 20;
+const NATIVE_CONSOLE_HIDE_ATTEMPTS: usize = 20;
 #[cfg(windows)]
-const ASA_SERVER_WINDOW_HIDE_INTERVAL: Duration = Duration::from_millis(250);
+const NATIVE_CONSOLE_HIDE_INTERVAL: Duration = Duration::from_millis(250);
 #[cfg(windows)]
 static ASA_SERVER_SPAWN_ERROR_MODE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 #[cfg(windows)]
@@ -97,63 +106,62 @@ pub(crate) fn spawn_asa_server(command: &mut Command) -> std::io::Result<tokio::
     // Windows 错误模式会被新建的 ASA 子进程继承，从而抑制会阻塞服务端启动的系统模态框。
     let _process_error_mode_guard = ProcessErrorModeGuard::suppress_asa_server_system_dialogs();
 
-    command.spawn()
+    let child = command.spawn()?;
+    #[cfg(windows)]
+    if let Some(handle) = child.raw_handle() {
+        hide_native_console_after_spawn(unsafe { BorrowedHandle::borrow_raw(handle) });
+    }
+    Ok(child)
 }
 
 #[cfg(not(windows))]
 pub(crate) fn configure_asa_server_hidden_process(_command: &mut Command) {}
 
 #[cfg(windows)]
-pub(crate) fn hide_asa_server_windows_after_spawn(pid: u32) {
+fn hide_native_console_after_spawn(process: BorrowedHandle<'_>) {
+    // 短时启动任务持有进程句柄，防止进程早退后 PID 被其他实例复用。
+    let Ok(process) = process.try_clone_to_owned() else {
+        return;
+    };
     tokio::spawn(async move {
-        for _ in 0..ASA_SERVER_WINDOW_HIDE_ATTEMPTS {
-            hide_windows_for_process(pid);
-            sleep(ASA_SERVER_WINDOW_HIDE_INTERVAL).await;
+        for _ in 0..NATIVE_CONSOLE_HIDE_ATTEMPTS {
+            if unsafe { WaitForSingleObject(process.as_raw_handle(), 0) } != WAIT_TIMEOUT {
+                break;
+            }
+            hide_visible_windows_of_class(process.as_handle(), w!("ConsoleWindowClass"));
+            sleep(NATIVE_CONSOLE_HIDE_INTERVAL).await;
         }
     });
 }
 
-#[cfg(not(windows))]
-pub(crate) fn hide_asa_server_windows_after_spawn(_pid: u32) {}
+#[cfg(windows)]
+fn hide_game_console(process: BorrowedHandle<'_>) {
+    hide_visible_windows_of_class(process, w!("FConsoleWindow"));
+}
 
 #[cfg(windows)]
-fn hide_windows_for_process(pid: u32) -> bool {
-    struct WindowSearch {
-        pid: u32,
-        hidden_any: bool,
+fn hide_visible_windows_of_class(process: BorrowedHandle<'_>, class: PCWSTR) {
+    use std::ptr::{null, null_mut};
+
+    let pid = unsafe { GetProcessId(process.as_raw_handle()) };
+    if pid == 0 {
+        return;
     }
-
-    unsafe extern "system" fn enum_window(hwnd: HWND, lparam: LPARAM) -> windows_sys::core::BOOL {
-        if lparam == 0 {
-            return 1;
+    let mut window = null_mut();
+    loop {
+        window = unsafe { FindWindowExW(null_mut(), window, class, null()) };
+        if window.is_null() {
+            return;
         }
-
-        let state = unsafe { &mut *(lparam as *mut WindowSearch) };
-        let mut window_pid = 0_u32;
+        let mut owner = 0;
         unsafe {
-            GetWindowThreadProcessId(hwnd, &mut window_pid);
-        }
-
-        if window_pid == state.pid && unsafe { IsWindowVisible(hwnd) } != 0 {
-            unsafe {
-                ShowWindow(hwnd, SW_HIDE);
+            GetWindowThreadProcessId(window, &mut owner);
+            if owner == pid && IsWindowVisible(window) != 0 {
+                // 窗口线程可能正忙于加载地图，监控任务无需等待它处理隐藏请求。
+                ShowWindowAsync(window, SW_HIDE);
             }
-            state.hidden_any = true;
         }
-
-        1
     }
-
-    let mut state = WindowSearch {
-        pid,
-        hidden_any: false,
-    };
-
-    unsafe {
-        EnumWindows(Some(enum_window), &mut state as *mut WindowSearch as LPARAM);
-    }
-
-    state.hidden_any
 }
 
 #[cfg(all(test, windows))]
@@ -194,10 +202,23 @@ mod tests {
 
     #[tokio::test]
     async fn spawn_asa_server_restores_parent_mode_and_sets_child_mode() {
+        // 错误模式是进程级的；让这组前后断言独占一个测试进程，避免并行测试干扰。
+        const ISOLATED: &str = "ASA_MANAGER_ISOLATED_ERROR_MODE_TEST";
+        let current_test_executable = std::env::current_exe().expect("无法获取当前测试程序路径");
+        if std::env::var_os(ISOLATED).is_none() {
+            let output = Command::new(&current_test_executable)
+                .args(["--exact", "asa_server_process::tests::spawn_asa_server_restores_parent_mode_and_sets_child_mode", "--nocapture"])
+                .env(ISOLATED, "1").output().await.expect("无法启动独立错误模式测试");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
         let parent_error_mode = unsafe { GetErrorMode() };
         let expected_child_error_mode =
             asa_server_error_mode_with_suppressed_dialogs(parent_error_mode);
-        let current_test_executable = std::env::current_exe().expect("无法获取当前测试程序路径");
         let mut command = Command::new(current_test_executable);
         command
             .args([

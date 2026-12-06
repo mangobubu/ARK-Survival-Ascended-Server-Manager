@@ -84,7 +84,10 @@ async fn instance_memory_follows_the_game_across_manager_restarts() {
     assert!(listed().memory_usage_bytes.is_none());
 
     drop(input);
-    tracked.child.wait().await.unwrap();
+    let crate::asa_server_process::ProcessHandle::Spawned(child) = &mut tracked.handle else {
+        unreachable!()
+    };
+    child.wait().await.unwrap();
     assert!(
         tracked.working_set_bytes().is_none(),
         "游戏退出后不能返回旧工作集"

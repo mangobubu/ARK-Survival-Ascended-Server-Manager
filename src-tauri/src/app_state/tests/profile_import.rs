@@ -56,9 +56,11 @@ fn 批量预览只列真实冲突且选择日志能原序接管并幂等重试()
     let original = fs::read(&gus).unwrap();
     let rows = profile_import::preview_batch(&runtime, &files, true).unwrap();
     assert!(rows[0].issues.is_empty() && rows[0].error.is_none());
-    assert_eq!(rows[1].issues.len(), 1);
+    assert_eq!(
+        rows[1].issues.iter().map(|i| i.key).collect::<Vec<_>>(),
+        ["mods"]
+    );
     let issue = &rows[1].issues[0];
-    assert_eq!(issue.key, "mods");
     assert_eq!(
         issue
             .choices
@@ -111,15 +113,36 @@ fn 批量预览只列真实冲突且选择日志能原序接管并幂等重试()
         ["-mods=33,11"]
     );
     assert!(args.contains(&"-NoGameAnalytics".into()));
-    assert!(args.contains(&format!(
-        "-ClusterDirOverride={}",
-        crate::instance_config_import_paths::path_text(&root.canonicalize().unwrap())
-    )));
+    assert!(args.contains(&format!("-ClusterDirOverride={}", root.display())));
     let written = fs::read_to_string(&gus).unwrap();
     assert!(written.contains("+Option=first") && written.contains("+Option=second"));
     let retry = profile_import::apply_batch(&runtime, &files, true, &decisions).unwrap();
     assert!(retry.iter().all(|r| r.status == "skipped"));
     assert_eq!(runtime.list_instances().unwrap().len(), 2);
+}
+
+#[cfg(windows)]
+#[test]
+fn 集群目录的等价路径只合并同一目录() {
+    let tmp = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(tmp.path());
+    let mut file = profile(tmp.path(), "Cluster", true);
+    let mut doc: serde_json::Value = serde_json::from_str(&file.content).unwrap();
+    let clusters = tmp.path().join("clusters");
+    for (directory, expected) in [
+        (clusters.join(".."), vec!["mods"]),
+        (clusters, vec!["clusterDirOverride", "mods"]),
+    ] {
+        doc["ClusterDirOverride"] = json!(directory);
+        file.content = doc.to_string();
+        let rows =
+            profile_import::preview_batch(&runtime, std::slice::from_ref(&file), true).unwrap();
+        assert!(rows[0].error.is_none());
+        assert_eq!(
+            rows[0].issues.iter().map(|i| i.key).collect::<Vec<_>>(),
+            expected
+        );
+    }
 }
 
 #[test]

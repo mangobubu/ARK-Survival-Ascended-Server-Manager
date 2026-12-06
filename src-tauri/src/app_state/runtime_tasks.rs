@@ -8,7 +8,6 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::SystemTime,
 };
 
 pub(crate) struct LifecycleOperationGuard {
@@ -57,18 +56,6 @@ impl Drop for LifecycleOperationGuard {
 }
 
 impl AppRuntime {
-    pub(crate) fn is_instance_process_tracked(
-        &self,
-        instance_id: &str,
-        started_at: SystemTime,
-    ) -> bool {
-        self.lock_processes().is_ok_and(|processes| {
-            processes
-                .get(instance_id)
-                .is_some_and(|process| process.started_at == started_at)
-        })
-    }
-
     pub(crate) fn lock_processes(
         &self,
     ) -> Result<std::sync::MutexGuard<'_, HashMap<String, TrackedServerProcess>>, String> {
@@ -112,6 +99,7 @@ impl AppRuntime {
         instance_id: &str,
         allow_running_update: bool,
     ) -> Result<LifecycleOperationGuard, String> {
+        self.check_recovery(instance_id)?;
         let mut operations = self
             .lifecycle_operations
             .lock()
@@ -131,6 +119,7 @@ impl AppRuntime {
     }
 
     pub(crate) fn begin_update(&self, instance_id: &str) -> Result<UpdateOperationGuard, String> {
+        self.check_recovery(instance_id)?;
         let operations = self
             .lifecycle_operations
             .lock()

@@ -1,22 +1,137 @@
+#[cfg(windows)]
+use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, OwnedHandle};
 use std::{io, path::Path, process::ExitStatus, time::SystemTime};
 use tokio::process::Child;
 
+pub(crate) enum ProcessHandle {
+    Spawned(Box<Child>),
+    #[cfg(windows)]
+    Recovered {
+        pid: u32,
+        handle: OwnedHandle,
+    },
+}
+
+impl ProcessHandle {
+    pub(crate) fn id(&self) -> Option<u32> {
+        match self {
+            Self::Spawned(child) => child.id(),
+            #[cfg(windows)]
+            Self::Recovered { pid, .. } => Some(*pid),
+        }
+    }
+
+    pub(crate) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        match self {
+            Self::Spawned(child) => child.try_wait(),
+            #[cfg(windows)]
+            Self::Recovered { handle, .. } => {
+                super::windows_query::exit_status(handle.as_raw_handle())
+            }
+        }
+    }
+}
+
 pub(crate) struct TrackedServerProcess {
-    pub(crate) child: Child,
+    pub(crate) handle: ProcessHandle,
     pub(crate) started_at: SystemTime,
     #[cfg(windows)]
     loader_game: Option<loader::GameProcess>,
 }
 
 impl TrackedServerProcess {
+    pub(crate) fn creation_time(child: &Child) -> io::Result<SystemTime> {
+        #[cfg(windows)]
+        {
+            super::windows_query::creation_time(
+                child
+                    .raw_handle()
+                    .ok_or_else(|| io::Error::other("服务端进程句柄不可用"))?,
+            )
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = child;
+            Ok(SystemTime::now())
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn find_pending(
+        server: &Path,
+        since: Option<SystemTime>,
+    ) -> Result<Option<Self>, String> {
+        let launcher = crate::asa_server_api::ApiInstallation::ExeLoader.executable(server);
+        let entries = super::windows_query::candidate_pids(&[server, &launcher])
+            .map_err(|e| e.to_string())?;
+        let mut candidates = Vec::new();
+        for (pid, parent) in entries {
+            if let Some(mut process) = Self::recover(pid, server, None)?
+                && since.is_none_or(|time| process.started_at >= time)
+                && process.try_wait().map_err(|e| e.to_string())?.is_none()
+            {
+                candidates.push((pid, parent, process));
+            }
+        }
+        let loaders: Vec<_> = candidates
+            .iter()
+            .filter(|(_, _, p)| p.loader_game.is_some())
+            .map(|(pid, _, _)| *pid)
+            .collect();
+        candidates.retain(|(_, parent, _)| !loaders.contains(parent));
+        if candidates.len() > 1 {
+            return Err("同一安装目录存在多个独立服务端进程，无法唯一识别实例".into());
+        }
+        Ok(candidates.pop().map(|(_, _, p)| p))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn recover(
+        pid: u32,
+        server: &Path,
+        expected_start: Option<SystemTime>,
+    ) -> Result<Option<Self>, String> {
+        use crate::{asa_server_api::ApiInstallation, steamcmd_process::open_matching_process};
+        let (handle, mut loader_game) = if let Some(game) = open_matching_process(pid, server)? {
+            (game, None)
+        } else {
+            let launcher = ApiInstallation::ExeLoader.executable(server);
+            let Some(handle) = open_matching_process(pid, &launcher)? else {
+                return Ok(None);
+            };
+            (handle, Some(loader::GameProcess::new(pid, server)))
+        };
+        let started_at = super::windows_query::creation_time(handle.as_raw_handle())
+            .map_err(|error| format!("读取 PID {pid} 创建时间失败：{error}"))?;
+        if expected_start.is_some_and(|expected| expected != started_at) {
+            return Ok(None);
+        }
+        if let Some(game) = &mut loader_game {
+            game.observe();
+        }
+        Ok(Some(Self {
+            handle: ProcessHandle::Recovered { pid, handle },
+            started_at,
+            loader_game,
+        }))
+    }
+
+    #[cfg(windows)]
+    fn game_handle(&self) -> Option<BorrowedHandle<'_>> {
+        match &self.loader_game {
+            Some(game) => game.handle.as_ref().map(AsHandle::as_handle),
+            None => match &self.handle {
+                ProcessHandle::Spawned(child) => {
+                    Some(unsafe { BorrowedHandle::borrow_raw(child.raw_handle()?) })
+                }
+                ProcessHandle::Recovered { handle, .. } => Some(handle.as_handle()),
+            },
+        }
+    }
+
     #[cfg(windows)]
     pub(crate) fn working_set_bytes(&self) -> Option<u64> {
-        use std::os::windows::io::AsRawHandle;
-        let handle = match &self.loader_game {
-            Some(game) => game.handle.as_ref()?.as_raw_handle(),
-            None => self.child.raw_handle()?,
-        };
-        super::windows_query::working_set_bytes(handle)
+        super::windows_query::working_set_bytes(self.game_handle()?.as_raw_handle())
     }
 
     pub(crate) async fn attach(
@@ -43,7 +158,7 @@ impl TrackedServerProcess {
         #[cfg(not(windows))]
         let _ = game_behind_loader;
         Self {
-            child,
+            handle: ProcessHandle::Spawned(Box::new(child)),
             started_at,
             #[cfg(windows)]
             loader_game,
@@ -55,7 +170,7 @@ impl TrackedServerProcess {
         if let Some(game) = &mut self.loader_game {
             game.observe();
         }
-        let status = self.child.try_wait()?;
+        let status = self.handle.try_wait()?;
         // 官方加载器等待游戏退出后返回 0，崩溃重启需要游戏自己的退出码。
         #[cfg(windows)]
         if status.is_some_and(|exit| exit.success())
@@ -68,16 +183,28 @@ impl TrackedServerProcess {
         }
         Ok(status)
     }
+
+    /// 实例监控每轮检查退出状态，并补隐藏游戏运行期间显示的控制台。
+    pub(crate) fn poll_supervised(&mut self) -> io::Result<Option<ExitStatus>> {
+        let status = self.try_wait()?;
+        #[cfg(windows)]
+        if status.is_none()
+            && let Some(handle) = self.game_handle()
+        {
+            super::hide_game_console(handle);
+        }
+        Ok(status)
+    }
 }
 
 #[cfg(windows)]
 mod loader {
     use crate::asa_server_process::{
-        hide_asa_server_windows_after_spawn, windows_query::find_game_child,
+        hide_native_console_after_spawn, windows_query::find_game_child,
     };
     use std::{
         os::windows::{
-            io::{AsRawHandle, OwnedHandle},
+            io::{AsHandle, AsRawHandle, OwnedHandle},
             process::ExitStatusExt,
         },
         path::{Path, PathBuf},
@@ -102,10 +229,10 @@ mod loader {
 
         pub(super) fn observe(&mut self) -> bool {
             if self.handle.is_none()
-                && let Some((pid, game)) = find_game_child(self.parent, &self.executable)
+                && let Some(game) = find_game_child(self.parent, &self.executable)
             {
+                hide_native_console_after_spawn(game.as_handle());
                 self.handle = Some(game);
-                hide_asa_server_windows_after_spawn(pid);
             }
             self.handle.is_some()
         }
@@ -172,6 +299,6 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(status.code(), Some(27));
-        assert!(process.child.try_wait().unwrap().unwrap().success());
+        assert!(process.handle.try_wait().unwrap().unwrap().success());
     }
 }

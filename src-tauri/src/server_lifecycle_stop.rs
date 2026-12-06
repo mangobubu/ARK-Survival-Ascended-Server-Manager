@@ -1,6 +1,7 @@
 use crate::{
     app_state::{AppRuntime, normalize_required_rcon_config},
     ark_config,
+    asa_server_process::ProcessHandle,
     command_events::{InstanceLogEmitter, emit_instance_log, emit_status},
     instance_config_commands,
     models::{ModItem, ServerInstance, ServerStatus},
@@ -8,7 +9,7 @@ use crate::{
     server_lifecycle::{start_instance_after_config_saved, start_instance_task},
     server_lifecycle_monitor::bool_from_config,
     server_log_events::emit_server_console_log,
-    steamcmd_process::{kill_process_tree, process_is_running, process_matches_executable},
+    steamcmd_process::{kill_process_tree, process_is_running},
 };
 use serde_json::Value;
 use std::time::Duration;
@@ -182,6 +183,32 @@ async fn stop_instance_task(
         return Ok(runtime.with_instance_details(updated));
     }
 
+    let tracked = runtime.lock_processes()?.contains_key(&instance_id);
+    #[cfg(windows)]
+    let mut recovered = if !tracked && let Some(pid) = instance.pid {
+        let server = ark_config::server_executable(&instance).unwrap_or_else(|| {
+            ark_config::asa_server_executable(std::path::Path::new(&instance.install_path))
+        });
+        let expected = runtime.server_session(&instance_id)?.map(|s| s.started_at);
+        crate::asa_server_process::TrackedServerProcess::recover(pid, &server, expected)?
+    } else {
+        None
+    };
+    #[cfg(not(windows))]
+    let mut recovered: Option<crate::asa_server_process::TrackedServerProcess> = None;
+    if !tracked && recovered.is_none() {
+        if instance
+            .pid
+            .map(process_is_running)
+            .transpose()?
+            .unwrap_or(false)
+        {
+            return Err("实例进程身份不匹配，无法安全停止".into());
+        }
+        let updated = runtime.set_instance_pid(&instance_id, None, ServerStatus::Stopped)?;
+        emit_status(&app, &runtime, &instance_id)?;
+        return Ok(runtime.with_instance_details(updated));
+    }
     let config = runtime.get_config(&instance_id)?;
     if bool_from_config(&config, "saveOnStop", true) {
         let password = config
@@ -221,10 +248,15 @@ async fn stop_instance_task(
         let mut processes = runtime.lock_processes()?;
         processes.remove(&instance_id)
     };
-    if let Some(process) = child.as_mut() {
-        stop_tracked_process(&mut process.child).await?;
-    } else {
-        stop_recovered_process(&app, &runtime, &instance).await?;
+    if let Some(process) = child.as_mut().or(recovered.as_mut())
+        && let Err(error) = stop_tracked_process(&mut process.handle).await
+    {
+        if let Some(process) = child.or(recovered) {
+            runtime
+                .lock_processes()?
+                .insert(instance_id.clone(), process);
+        }
+        return Err(error);
     }
 
     emit_instance_log(&app, &runtime, &instance.name, "warn", "实例已停止")?;
@@ -233,7 +265,7 @@ async fn stop_instance_task(
     Ok(runtime.with_instance_details(updated))
 }
 
-async fn stop_tracked_process(child: &mut tokio::process::Child) -> Result<(), String> {
+async fn stop_tracked_process(child: &mut ProcessHandle) -> Result<(), String> {
     match child.try_wait() {
         Ok(Some(_)) => return Ok(()),
         Ok(None) => {}
@@ -247,6 +279,13 @@ async fn stop_tracked_process(child: &mut tokio::process::Child) -> Result<(), S
         Some("服务端进程缺少 PID".to_string())
     };
 
+    #[cfg(windows)]
+    if let ProcessHandle::Recovered { .. } = child {
+        return tree_kill_error.map_or(Ok(()), Err);
+    }
+    let ProcessHandle::Spawned(child) = child else {
+        unreachable!()
+    };
     if tree_kill_error.is_some() {
         timeout(FORCE_STOP_TIMEOUT, child.kill())
             .await
@@ -264,53 +303,6 @@ async fn stop_tracked_process(child: &mut tokio::process::Child) -> Result<(), S
         .map_err(|_| "等待服务端进程退出超时".to_string())?
         .map_err(|error| format!("等待服务端进程退出失败：{error}"))?;
     Ok(())
-}
-
-async fn stop_recovered_process(
-    app: &AppHandle,
-    runtime: &AppRuntime,
-    instance: &ServerInstance,
-) -> Result<(), String> {
-    let Some(pid) = instance.pid else {
-        return Ok(());
-    };
-    if !process_is_running(pid)? {
-        return Ok(());
-    }
-
-    let executable = ark_config::server_executable(instance).ok_or_else(|| {
-        format!("实例记录的 PID {pid} 仍在运行，但无法找到 ASA 服务端可执行文件以核验进程身份")
-    })?;
-    let launcher =
-        crate::asa_server_api::ApiInstallation::detect(&executable).executable(&executable);
-    let matches_server = || {
-        if process_matches_executable(pid, &executable)? {
-            return Ok(true);
-        }
-        if launcher != executable {
-            return process_matches_executable(pid, &launcher);
-        }
-        Ok(false)
-    };
-    let process_matches = match matches_server() {
-        Ok(process_matches) => process_matches,
-        Err(_) if !process_is_running(pid)? => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    if !process_matches {
-        return Err(format!(
-            "实例记录的 PID {pid} 仍在运行，但进程路径与 ASA 服务端不一致，已拒绝终止以避免误杀进程"
-        ));
-    }
-
-    emit_instance_log(
-        app,
-        runtime,
-        &instance.name,
-        "warn",
-        &format!("已恢复管理器重启前的服务端 PID {pid}，正在停止该进程"),
-    )?;
-    kill_process_tree(pid).await
 }
 
 async fn stop_instance_before_restart(

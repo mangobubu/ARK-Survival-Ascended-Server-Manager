@@ -20,13 +20,15 @@ mod profile_import;
 pub(crate) fn test_runtime(data_dir: &Path) -> AppRuntime {
     AppRuntime {
         data_dir: Arc::new(data_dir.to_path_buf()),
+        #[cfg(windows)]
+        _data_lock: None,
+        recovery_errors: Arc::default(),
         api_versions: Arc::default(),
         data: Arc::new(Mutex::new(ManagerData::default())),
         processes: Arc::new(Mutex::new(HashMap::new())),
         configuration_operation: Arc::new(Mutex::new(false)),
         lifecycle_operations: Arc::new(Mutex::new(HashSet::new())),
         update_cancels: Arc::new(Mutex::new(HashMap::new())),
-        online_players: Arc::new(Mutex::new(HashMap::new())),
     }
 }
 

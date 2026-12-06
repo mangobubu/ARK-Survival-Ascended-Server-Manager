@@ -30,6 +30,8 @@ pub(crate) fn read_data(data_dir: &Path) -> Result<ManagerData, String> {
         configs: state.configs,
         mods: state.mods,
         logs: state.logs,
+        server_sessions: state.server_sessions,
+        online_players: state.online_players,
     })
 }
 

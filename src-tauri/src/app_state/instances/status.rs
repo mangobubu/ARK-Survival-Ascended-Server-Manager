@@ -124,6 +124,9 @@ impl AppRuntime {
     ) -> Result<ServerInstance, String> {
         let updated = {
             let mut data = self.lock()?;
+            if pid.is_none() {
+                data.server_sessions.remove(instance_id);
+            }
             let instance = data
                 .instances
                 .iter_mut()

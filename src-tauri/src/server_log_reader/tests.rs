@@ -3,7 +3,7 @@ use crate::{
     app_state::tests::{test_instance, test_runtime},
     asa_server_process::TrackedServerProcess,
 };
-use std::{io::Read, process::Stdio};
+use std::{cell::RefCell, io::Read, process::Stdio};
 use tokio::process::Command;
 
 #[test]
@@ -39,8 +39,37 @@ async fn only_the_current_startup_log_can_mark_a_live_starting_instance_running(
         .lock_processes()
         .unwrap()
         .insert("island".into(), process);
-    let observe =
-        |start, line: &str| confirm_startup_from_log(&runtime, "island", start, line).unwrap();
+    let log_file = tempfile::NamedTempFile::new().unwrap();
+    let cursor = RefCell::new(FileCursor::new(&log_file.as_file().metadata().unwrap(), 0));
+    runtime
+        .save_server_session(
+            "island",
+            pid,
+            ServerStatus::Starting,
+            &crate::app_state::ServerSession {
+                started_at,
+                capture_console: true,
+                cursors: Default::default(),
+                recent_lines: Default::default(),
+            },
+        )
+        .unwrap();
+    let observe = |start, line: &str| {
+        LogReader {
+            runtime: &runtime,
+            id: "island",
+            started_at: start,
+            source: LogDirectory::Game,
+            finished: false,
+        }
+        .commit(
+            log_file.path(),
+            &mut cursor.borrow_mut(),
+            format!("{line}\n").as_bytes(),
+            false,
+        )
+        .is_ok_and(|batch| batch.status_changed)
+    };
 
     for line in [
         "RCON Server listening",
@@ -90,7 +119,10 @@ async fn only_the_current_startup_log_can_mark_a_live_starting_instance_running(
 
     drop(input);
     let mut process = runtime.lock_processes().unwrap().remove("island").unwrap();
-    process.child.wait().await.unwrap();
+    let crate::asa_server_process::ProcessHandle::Spawned(child) = &mut process.handle else {
+        unreachable!()
+    };
+    child.wait().await.unwrap();
     runtime
         .lock_processes()
         .unwrap()
