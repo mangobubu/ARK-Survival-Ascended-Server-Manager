@@ -12,7 +12,10 @@ use crate::{
     instance_config_import::read_install_config,
     instance_config_import_ini::IniFile,
     instance_config_import_paths::path_text,
-    instance_runtime_config::{install_path_key, normalize_path_text, validate_instance_payload},
+    instance_runtime_config::{
+        check_asa_install_directory, install_path_key, normalize_path_text,
+        validate_instance_payload,
+    },
     models::AddInstancePayload,
     path_security,
     server_maps::MAPS,
@@ -37,14 +40,11 @@ fn install_root(runtime: &AppRuntime, raw: &str, desktop: bool) -> Result<PathBu
     if !path.is_dir() {
         return Err("服务端安装位置必须是文件夹".into());
     }
-    let bin = ark_config::server_binary_dir(&path);
-    let asa = bin.join("ArkAscendedServer.exe");
+    let asa = ark_config::asa_server_executable(&path);
     if !desktop || !asa.is_file() {
         path_security::ensure_managed_path_allowed(runtime, &path)?;
     }
-    if !asa.is_file() && bin.join("ShooterGameServer.exe").is_file() {
-        return Err("此目录是 ARK: Survival Evolved 服务端，请选择 ASA 安装目录".into());
-    }
+    check_asa_install_directory(&path)?;
     let cfg = ark_config::install_config_dir(&path);
     if !asa.is_file()
         && !IniFile::ALL
@@ -52,10 +52,6 @@ fn install_root(runtime: &AppRuntime, raw: &str, desktop: bool) -> Result<PathBu
             .any(|file| cfg.join(file.name()).is_file())
     {
         return Err("所选目录没有 ASA 服务端程序或 WindowsServer 配置".into());
-    }
-    super::inside(&path, &asa)?;
-    for file in IniFile::ALL {
-        super::inside(&path, &cfg.join(file.name()))?;
     }
     Ok(path)
 }

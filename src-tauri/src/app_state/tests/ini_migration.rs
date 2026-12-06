@@ -73,7 +73,15 @@ fn 第一阶段导出升级与表单清除保留未支持的属性索引() {
     config["disablePveGamma"] = json!(false);
     config["playerHealthPerLevel"] = Value::Null;
     use crate::instance_config_commands::write_instance_config;
-    let (_, result) = write_instance_config(&runtime, "migration", config, vec![]).unwrap();
+    use crate::models::InstanceConfigDraft;
+    let save = |config| {
+        write_instance_config(
+            &runtime,
+            "migration",
+            InstanceConfigDraft::new(config, vec![], None),
+        )
+    };
+    let (_, result) = save(config).unwrap();
     let game = fs::read_to_string(&result.game_ini_path).unwrap();
     assert!(game.contains("PerLevelStatsMultiplier_Player[7]=3"));
     assert_eq!(
@@ -100,7 +108,7 @@ fn 第一阶段导出升级与表单清除保留未支持的属性索引() {
     fs::create_dir(&blocked_state).unwrap();
     let mut changed = stored.clone();
     changed["playerWeightPerLevel"] = json!(11.0);
-    assert!(write_instance_config(&runtime, "migration", changed, vec![]).is_err());
+    assert!(save(changed).is_err());
     assert_eq!(runtime.get_config("migration").unwrap(), stored);
     assert_eq!(fs::read_to_string(&result.game_ini_path).unwrap(), game);
     fs::remove_dir(blocked_state).unwrap();
@@ -109,7 +117,7 @@ fn 第一阶段导出升级与表单清除保留未支持的属性索引() {
     fs::create_dir(&result.engine_ini_path).unwrap();
     let mut modified = stored.clone();
     modified["playerWeightPerLevel"] = json!(9.0);
-    let error = write_instance_config(&runtime, "migration", modified, vec![]).unwrap_err();
+    let error = save(modified).unwrap_err();
     assert!(error.contains("Engine.ini"));
     assert_eq!(runtime.get_config("migration").unwrap(), stored);
     assert_eq!(fs::read_to_string(&result.game_ini_path).unwrap(), game);

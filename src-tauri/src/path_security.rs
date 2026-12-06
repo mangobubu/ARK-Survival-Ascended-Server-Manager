@@ -1,5 +1,38 @@
 use crate::app_state::AppRuntime;
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
+
+// 对尚未创建的目标也解析已有父目录，以识别联接点和符号链接。
+pub(crate) fn resolve_destination(path: &Path) -> Result<PathBuf, String> {
+    for parent in path.ancestors() {
+        match fs::symlink_metadata(parent) {
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("无法读取路径 {}：{e}", parent.display())),
+            Ok(_) => {
+                let resolved = canonicalize_existing_path(parent)?;
+                if parent == path {
+                    return Ok(resolved);
+                }
+                if !resolved.is_dir() {
+                    return Err(format!("路径不是文件夹：{}", parent.display()));
+                }
+                return Ok(resolved.join(path.strip_prefix(parent).expect("已知父目录")));
+            }
+        }
+    }
+    Err(format!("找不到路径所在的位置：{}", path.display()))
+}
+
+pub(crate) fn ensure_instance_entry_inside(root: &Path, path: &Path) -> Result<(), String> {
+    if resolve_destination(path)?.starts_with(root) {
+        Ok(())
+    } else {
+        Err("配置、程序或日志路径位于所选实例目录之外".into())
+    }
+}
 
 pub fn ensure_managed_path_allowed(runtime: &AppRuntime, path: &Path) -> Result<PathBuf, String> {
     let target = canonicalize_existing_path(path)?;

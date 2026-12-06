@@ -4,8 +4,8 @@ use crate::{
     app_state::{AppRuntime, normalize_required_rcon_config, now_millis},
     ark_config,
     instance_runtime_config::{
-        config_from_payload, ensure_port_available, normalize_path_text, sanitize_imported_mods,
-        validate_instance_payload,
+        config_from_payload, ensure_install_path_available, ensure_port_available,
+        normalize_path_text, sanitize_imported_mods, validate_instance_payload,
     },
     models::{AddInstancePayload, ServerInstance, ServerStatus},
 };
@@ -106,18 +106,10 @@ impl AppRuntime {
 
         {
             let data = self.lock()?;
-            if adopt_existing {
-                use crate::instance_runtime_config::install_path_key;
-                let key = install_path_key(&payload.install_path);
-                if !install_path.is_dir()
-                    || data
-                        .instances
-                        .iter()
-                        .any(|item| install_path_key(&item.install_path) == key)
-                {
-                    return Err("实例目录已被接管或已移动，请重新预览".into());
-                }
+            if adopt_existing && !install_path.is_dir() {
+                return Err("实例目录已移动，请重新预览".into());
             }
+            ensure_install_path_available(&data.instances, &payload.install_path, None)?;
             if data.instances.iter().any(|item| item.id == id) {
                 return Err(format!("实例 ID 已存在：{id}"));
             }

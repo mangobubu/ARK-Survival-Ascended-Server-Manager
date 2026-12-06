@@ -71,6 +71,38 @@ pub struct AddInstancePayload {
     pub imported_mods: Option<Vec<ModItem>>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct InstanceMapEdit {
+    pub name: String,
+    pub code: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceDetailsEdits {
+    pub map: Option<InstanceMapEdit>,
+    pub install_path: Option<String>,
+    pub description: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct InstanceConfigDraft {
+    pub config: Value,
+    pub mods: Vec<ModItem>,
+    #[serde(default)]
+    pub details: InstanceDetailsEdits,
+}
+
+impl InstanceConfigDraft {
+    pub fn new(config: Value, mods: Vec<ModItem>, details: Option<InstanceDetailsEdits>) -> Self {
+        Self {
+            config,
+            mods,
+            details: details.unwrap_or_default(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PortCheckResult {

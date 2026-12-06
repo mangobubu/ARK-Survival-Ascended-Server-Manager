@@ -1,12 +1,8 @@
 import { DownOutlined } from '@ant-design/icons'
 import { AutoComplete, Input } from 'antd'
 import type { Rule } from 'antd/es/form'
-import { serverMapOptions, serverMapsByCode } from './data'
-
-export interface MapSelection {
-  code: string
-  kind: 'official' | 'custom' | 'fjordur'
-}
+import { mapSelectionError, serverMapOptions, serverMapsByCode } from './data'
+import type { MapSelection } from './types'
 
 const formatMapLabel = (map: { name: string; zhName: string }) => `${map.zhName}(${map.name})`
 const mapChoices: { value: string; selection: MapSelection }[] = [
@@ -22,14 +18,8 @@ export function mapSelectionLabel(selection?: MapSelection) {
 
 export const mapSelectionRules: Rule[] = [{
   async validator(_, selection?: MapSelection) {
-    if (!selection) throw new Error('请选择地图')
-    const code = selection.code.trim()
-    if (!code) throw new Error('请输入模组地图代号')
-    if (selection.kind === 'official') return
-    if (!/^[\p{L}\p{N}_./-]+$/u.test(code)) throw new Error('请输入单个关卡名或游戏资源路径')
-    if (selection.kind === 'fjordur' && serverMapOptions.some(map => map.code.toLowerCase() === code.toLowerCase())) {
-      throw new Error('该关卡已列在地图选项中，请选择对应地图')
-    }
+    const error = mapSelectionError(selection)
+    if (error) throw new Error(error)
   },
 }]
 
@@ -44,6 +34,7 @@ export default function ServerMapSelect({ value, onChange, ...fieldProps }: Serv
   return (
     <AutoComplete
       {...fieldProps}
+      aria-label="地图"
       value={mapSelectionLabel(value)}
       options={mapChoices}
       virtual={false}

@@ -114,6 +114,7 @@ fn 启动检查尊重实例开关以及运行中和并发任务状态() {
             "asa",
             serde_json::json!({"adminPassword":"test", "autoUpdateServer":false}),
             vec![],
+            &Default::default(),
         )
         .unwrap();
     assert!(

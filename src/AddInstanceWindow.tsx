@@ -15,16 +15,17 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { Button, Form, Input, InputNumber, Radio, Space, Switch, Tooltip, Typography, message } from 'antd'
 import { checkInstancePort, createInstance, readServerDirectoryConfig } from './backendApi'
-import { defaultConfig, defaultGlobalSettings, serverMapsByCode } from './data'
+import { defaultConfig, defaultGlobalSettings, getMapSelection, resolveMapSelection, serverMapsByCode } from './data'
 import { isTauriRuntime } from './runtime'
 import WebHostDirectoryPicker from './WebHostDirectoryPicker'
-import ClusterDirectoryInput from './ClusterDirectoryInput'
-import ServerMapSelect, { mapSelectionLabel, mapSelectionRules, type MapSelection } from './ServerMapSelect'
+import HostDirectoryInput from './HostDirectoryInput'
+import ServerMapSelect, { mapSelectionLabel, mapSelectionRules } from './ServerMapSelect'
 import type {
   AddInstancePayload,
   ImportedServerConfigPreview,
   InstanceCreatedEvent,
   InstancePortKind,
+  MapSelection,
 } from './types'
 
 const { Text, Title } = Typography
@@ -290,10 +291,7 @@ export default function AddInstanceWindow({ initialParams, onCreated, onClose }:
 
     if (imported.name) importedValues.name = imported.name
     const code = imported.mapCode?.trim()
-    if (code) {
-      const customKind = imported.map?.trim().toLowerCase() === 'fjordur' ? 'fjordur' : 'custom'
-      importedValues.map = { code, kind: serverMapsByCode.has(code) ? 'official' : customKind }
-    }
+    if (code) importedValues.map = getMapSelection(code, imported.map)
     if (imported.mode) importedValues.mode = imported.mode
     if (imported.gamePort) importedValues.gamePort = imported.gamePort
     if (imported.rconPort) importedValues.rconPort = imported.rconPort
@@ -361,8 +359,7 @@ export default function AddInstanceWindow({ initialParams, onCreated, onClose }:
       return
     }
 
-    const mapCode = values.map.code.trim()
-    const mapName = values.map.kind === 'fjordur' ? 'Fjordur' : serverMapsByCode.get(mapCode)?.name ?? mapCode
+    const { code: mapCode, name: mapName } = resolveMapSelection(values.map)
     const payload: AddInstancePayload = {
       name: values.name.trim(),
       map: mapName,
@@ -484,7 +481,7 @@ export default function AddInstanceWindow({ initialParams, onCreated, onClose }:
                 tooltip="同一集群的所有实例必须使用相同的集群 ID，并指向同一个共享目录。"
                 rules={[{ required: true, whitespace: true, message: '请输入或选择集群共享目录' }]}
               >
-                <ClusterDirectoryInput />
+                <HostDirectoryInput purpose="cluster" />
               </Form.Item>
             </div>
 

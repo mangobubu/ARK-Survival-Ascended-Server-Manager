@@ -4,7 +4,7 @@ use crate::{
     asa_server_process::ProcessHandle,
     command_events::{InstanceLogEmitter, emit_instance_log, emit_status},
     instance_config_commands,
-    models::{ModItem, ServerInstance, ServerStatus},
+    models::{InstanceConfigDraft, ServerInstance, ServerStatus},
     rcon,
     server_lifecycle::{start_instance_after_config_saved, start_instance_task},
     server_lifecycle_monitor::bool_from_config,
@@ -357,15 +357,15 @@ pub(crate) async fn apply_instance_config_and_restart_for_runtime(
     app: AppHandle,
     runtime: AppRuntime,
     instance_id: String,
-    config: Value,
-    mods: Vec<ModItem>,
+    mut draft: InstanceConfigDraft,
     source_client_id: Option<String>,
 ) -> Result<ServerInstance, String> {
-    let config = normalize_required_rcon_config(config)?;
-    instance_config_commands::validate_mods(&mods)?;
+    draft.config = normalize_required_rcon_config(draft.config)?;
+    instance_config_commands::validate_mods(&draft.mods)?;
     let _configuration_operation = runtime.begin_configuration_operation()?;
     let _operation = runtime.begin_lifecycle_operation(&instance_id)?;
-    let validated_instance = runtime.validate_config_metadata(&instance_id, &config)?;
+    let validated_instance =
+        runtime.validate_config_metadata(&instance_id, &draft.config, &draft.details)?;
     ark_config::server_executable(&validated_instance).ok_or_else(|| {
         format!(
             "未找到 ASA 服务端可执行文件，请先安装/更新实例：{}",
@@ -378,8 +378,7 @@ pub(crate) async fn apply_instance_config_and_restart_for_runtime(
         &app,
         &runtime,
         &instance_id,
-        config,
-        mods,
+        draft,
         source_client_id.as_deref(),
         emit_instance_log,
     )?;

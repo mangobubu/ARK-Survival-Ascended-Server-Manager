@@ -13,6 +13,7 @@ use std::{
 };
 
 mod ini_migration;
+mod instance_details;
 #[cfg(windows)]
 mod instance_memory;
 mod profile_import;
@@ -463,7 +464,7 @@ fn 保存配置会同步实例列表元数据() {
     config_map.insert("clusterDirOverride".to_string(), json!(r"\\nas\ASA 共享"));
 
     let updated = runtime
-        .save_config_and_mods(&instance.id, config, Vec::new())
+        .save_config_and_mods(&instance.id, config, Vec::new(), &Default::default())
         .expect("保存配置");
     let stored = runtime.get_instance(&instance.id).expect("读取实例");
 
@@ -477,7 +478,7 @@ fn 保存配置会同步实例列表元数据() {
     config["clusterDirOverride"] = json!("  ");
     assert!(
         runtime
-            .validate_config_metadata(&instance.id, &config)
+            .validate_config_metadata(&instance.id, &config, &Default::default())
             .unwrap_err()
             .contains("共享目录")
     );
@@ -504,7 +505,7 @@ fn 配置元数据预检拒绝端口冲突且不修改实例() {
         .insert("gamePort".to_string(), json!(second.game_port));
 
     let error = runtime
-        .validate_config_metadata(&first.id, &config)
+        .validate_config_metadata(&first.id, &config, &Default::default())
         .expect_err("预检应拒绝已被其他实例占用的端口");
     assert!(error.contains("已被其他实例占用"));
     assert_eq!(

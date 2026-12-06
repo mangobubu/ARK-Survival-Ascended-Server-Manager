@@ -6,12 +6,14 @@ import { isTauriRuntime } from './runtime'
 import WebHostDirectoryPicker from './WebHostDirectoryPicker'
 
 interface Props {
+  purpose: 'cluster' | 'instance'
   id?: string
   value?: string
   onChange?: (value: string) => void
 }
 
-export default function ClusterDirectoryInput({ id, value = '', onChange }: Props) {
+export default function HostDirectoryInput({ purpose, id, value = '', onChange }: Props) {
+  const label = purpose === 'cluster' ? '集群共享目录' : '实例目录'
   const [pickerOpen, setPickerOpen] = useState(false)
   const [messageApi, contextHolder] = message.useMessage()
 
@@ -24,11 +26,11 @@ export default function ClusterDirectoryInput({ id, value = '', onChange }: Prop
       const directory = await open({
         directory: true,
         defaultPath: value || undefined,
-        title: '选择集群共享目录',
+        title: `选择${label}`,
       })
       if (directory) onChange?.(directory)
     } catch (error) {
-      messageApi.error(`选择集群共享目录失败：${String(error)}`)
+      messageApi.error(`选择${label}失败：${String(error)}`)
     }
   }
 
@@ -37,12 +39,12 @@ export default function ClusterDirectoryInput({ id, value = '', onChange }: Prop
       {contextHolder}
       <Input
         id={id}
-        aria-label="集群共享目录"
+        aria-label={label}
         value={value}
         onChange={(event) => onChange?.(event.target.value)}
         suffix={(
           <Button
-            aria-label="选择集群共享目录"
+            aria-label={`选择${label}`}
             htmlType="button"
             icon={<FolderOpenOutlined />}
             onClick={() => void chooseDirectory()}
@@ -52,7 +54,7 @@ export default function ClusterDirectoryInput({ id, value = '', onChange }: Prop
         )}
       />
       <WebHostDirectoryPicker
-        purpose="cluster"
+        purpose={purpose}
         open={pickerOpen}
         choosing={false}
         initialPath={value}

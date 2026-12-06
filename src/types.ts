@@ -165,6 +165,17 @@ export interface AddInstancePayload {
   importedMods?: ModItem[]
 }
 
+export interface MapSelection {
+  code: string
+  kind: 'official' | 'custom' | 'fjordur'
+}
+
+export interface InstanceDetailsEdits {
+  map?: MapSelection
+  installPath?: string
+  description?: string
+}
+
 export type InstancePortKind = 'gamePort' | 'rconPort'
 
 export interface ProfileImportFile {

@@ -21,7 +21,7 @@ use std::{path::Path, process::Stdio, time::SystemTime};
 use tauri::AppHandle;
 use tokio::process::Command;
 
-use crate::models::{ServerInstance, ServerStatus};
+use crate::models::{InstanceConfigDraft, ServerInstance, ServerStatus};
 
 pub(crate) use crate::server_lifecycle_stop::{
     apply_instance_config_and_restart_for_runtime, restart_instance_for_runtime,
@@ -91,8 +91,7 @@ async fn start_instance_task_with_config_state(
             &app,
             &runtime,
             &instance_id,
-            config.clone(),
-            mods.clone(),
+            InstanceConfigDraft::new(config.clone(), mods.clone(), None),
             None,
             emit_instance_log,
         )?

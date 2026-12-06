@@ -40,11 +40,12 @@ import {
   Typography,
   message,
 } from 'antd'
-import { activeEventOptions, getInstanceMapDisplay, getActiveModIds, serverMapsByCode } from './data'
+import { activeEventOptions, getInstanceMapDisplay, getActiveModIds, getMapSelection, resolveMapSelection, serverMapsByCode } from './data'
 import { renderIniFieldGroups } from './iniFieldControls'
 import ItemStackOverrideEditor from './itemStackOverrideEditor'
 import DirectoryReload from './DirectoryReload'
-import ClusterDirectoryInput from './ClusterDirectoryInput'
+import HostDirectoryInput from './HostDirectoryInput'
+import ServerMapSelect from './ServerMapSelect'
 import ManualModDialog from './ManualModDialog'
 import { searchCurseForgeMods } from './backendApi'
 import { openExternalLink } from './externalLinks'
@@ -62,6 +63,7 @@ import type {
   CurseForgeModSearchResult,
   CurseForgeModSummary,
   GlobalSettings,
+  InstanceDetailsEdits,
   ModItem,
   ServerConfig,
   ServerInstance,
@@ -128,6 +130,8 @@ function ConfigSearchInput({ onSearch }: { onSearch: (value: string) => void }) 
 
 interface ConfigPanelProps {
   instance: ServerInstance
+  details: InstanceDetailsEdits
+  onDetailsChange: (changes: InstanceDetailsEdits) => void
   config: ServerConfig
   mods: ModItem[]
   dirty: boolean
@@ -146,7 +150,7 @@ interface ConfigPanelProps {
   actionsDisabled?: boolean
 }
 
-export default memo(function ConfigPanel({ instance, config, mods, dirty, baseline, savedMods, onAdopt, language, curseforgeApiKeyConfigured, onConfigChange, onModsChange, onSave, onApply, onCheckModUpdates, checkingMods = false, configOperation = null, actionsDisabled = false }: ConfigPanelProps) {
+export default memo(function ConfigPanel({ instance, details, onDetailsChange, config, mods, dirty, baseline, savedMods, onAdopt, language, curseforgeApiKeyConfigured, onConfigChange, onModsChange, onSave, onApply, onCheckModUpdates, checkingMods = false, configOperation = null, actionsDisabled = false }: ConfigPanelProps) {
   const [messageApi, contextHolder] = message.useMessage()
   const [modDialog, setModDialog] = useState<'manual' | 'catalog' | null>(null)
   const [itemStackModalOpen, setItemStackModalOpen] = useState(false)
@@ -160,11 +164,15 @@ export default memo(function ConfigPanel({ instance, config, mods, dirty, baseli
   const modRequestSequence = useRef(0)
   const [configSearch, setConfigSearch] = useState('')
   const set = onConfigChange
-  const { map, mapCode } = instance
+  const selection = details.map ?? getMapSelection(instance.mapCode, instance.map)
+  const draftMap = details.map && resolveMapSelection(details.map)
+  const map = draftMap?.name ?? instance.map
+  const mapCode = draftMap?.code ?? instance.mapCode
+  const installPath = details.installPath ?? instance.installPath
   const fields = useMemo(() => renderIniFieldGroups(config, onConfigChange, { map, mapCode }), [config, onConfigChange, map, mapCode])
-  const mapName = getInstanceMapDisplay(instance, language).name
-  const isAberration = instance.mapCode === 'Aberration_WP'
-  const isLostColony = instance.mapCode === 'LostColony_WP'
+  const mapName = getInstanceMapDisplay({ map, mapCode }, language).name
+  const isAberration = mapCode === 'Aberration_WP'
+  const isLostColony = mapCode === 'LostColony_WP'
   const normalizedConfigSearch = normalizeSearchText(configSearch)
   const configSearchActive = normalizedConfigSearch.length > 0
   const itemStackOverrides = config.itemStackOverrides ?? []
@@ -294,9 +302,26 @@ export default memo(function ConfigPanel({ instance, config, mods, dirty, baseli
 
   const renderBasicTab = () => (
     <AccordionGroup forceExpand={configSearchActive}>
+      <SectionCard title="实例资料" icon={<SettingOutlined />}>
+        <Field label="实例名称" tip="游戏内显示的服务器名称，对应 [SessionSettings] SessionName" wide>
+          <Input aria-label="实例名称" value={config.sessionName} onChange={e => set('sessionName', e.target.value)} />
+        </Field>
+        <Field label="地图" tip="下次启动时使用所选地图。自定义地图需在 MOD 设置中启用相应模组。" wide>
+          <ServerMapSelect value={selection} onChange={map => onDetailsChange({ map })} />
+        </Field>
+        <Field label="实例目录" tip="保存后在此目录写入配置。服务端程序和存档需自行迁移。" wide>
+          <HostDirectoryInput purpose="instance" value={installPath} onChange={installPath => onDetailsChange({ installPath })} />
+          {installPath.trim() !== instance.installPath && <Text type="secondary">保存后配置将写入新目录。原有程序和存档留在原目录。</Text>}
+        </Field>
+        <Field label="备注" wide>
+          <Input.TextArea aria-label="备注" rows={2} maxLength={120} value={details.description ?? instance.description} onChange={e => onDetailsChange({ description: e.target.value })} />
+        </Field>
+        {instance.status === 'running' && (mapCode !== instance.mapCode || installPath.trim() !== instance.installPath) && (
+          <Text type="secondary">实例正在运行。使用“保存并应用重启”即可切换地图或目录，也可以先停服再保存。</Text>
+        )}
+      </SectionCard>
       <SectionCard title="网络与远程管理" icon={<ApartmentOutlined />}>
         {fields['网络与远程管理']}
-        <Field label="服务器名称" tip="[SessionSettings] SessionName" wide><Input value={config.sessionName} onChange={(e) => set('sessionName', e.target.value)} /></Field>
         <div className="field-pair">
           <Field label="游戏端口" tip="[SessionSettings] Port"><NumberField value={config.gamePort} min={1024} max={65535} onChange={(v) => set('gamePort', v)} /></Field>
           <Field label="RCON 端口"><NumberField value={config.rconPort} min={1024} max={65535} onChange={(v) => set('rconPort', v)} /></Field>
@@ -307,7 +332,7 @@ export default memo(function ConfigPanel({ instance, config, mods, dirty, baseli
         <Field label="观察者密码"><Input.Password value={config.spectatorPassword} onChange={(e) => set('spectatorPassword', e.target.value)} placeholder="留空表示不启用" /></Field>
         <Field label="集群 ID" tip="-clusterid" wide><Input aria-label="集群 ID" value={config.clusterId} onChange={(e) => set('clusterId', e.target.value)} /></Field>
         <Field label="集群共享目录" tip="-ClusterDirOverride 指向同一集群所有实例共用的目录" wide>
-          <ClusterDirectoryInput value={config.clusterDirOverride} onChange={(v) => set('clusterDirOverride', v)} />
+          <HostDirectoryInput purpose="cluster" value={config.clusterDirOverride} onChange={(v) => set('clusterDirOverride', v)} />
         </Field>
         <Field label="允许跨服传送"><Switch checked={config.crossTransfer} onChange={(v) => set('crossTransfer', v)} /></Field>
       </SectionCard>
@@ -754,7 +779,7 @@ export default memo(function ConfigPanel({ instance, config, mods, dirty, baseli
         <Field label="自定义存档目录名" tip="AltSaveDirectoryName，留空使用默认存档位置"><Input value={config.altSaveDirectoryName ?? ''} onChange={(e) => set('altSaveDirectoryName', e.target.value)} /></Field>
         <Field label="额外启动参数" wide><Input.TextArea rows={3} value={config.customLaunchArgs} onChange={(e) => set('customLaunchArgs', e.target.value)} /></Field>
         <div className="code-preview">
-          <span>ArkAscendedServer.exe {instance.mapCode}</span>
+          <span>ArkAscendedServer.exe {mapCode}</span>
           <span>?listen?SessionName={encodeURIComponent(config.sessionName)}?RCONPort={config.rconPort}{config.altSaveDirectoryName && `?AltSaveDirectoryName=${encodeURIComponent(config.altSaveDirectoryName)}`}</span>
           <span>{launchArgs}</span>
         </div>
@@ -815,8 +840,8 @@ export default memo(function ConfigPanel({ instance, config, mods, dirty, baseli
         <Field label="运行中仅通知"><Switch defaultChecked /></Field>
       </SectionCard>
       <SectionCard title="生成的 ActiveMods" icon={<CodeOutlined />} note="GameUserSettings.ini">
-        <div className="code-preview code-preview--single">ActiveMods={getActiveModIds(instance.mapCode, mods).join(',') || '(未启用 MOD)'}</div>
-        {serverMapsByCode.get(instance.mapCode)?.requiredMod && <Paragraph>地图所需 MOD {serverMapsByCode.get(instance.mapCode)?.requiredMod} 随实例启动加载。</Paragraph>}
+        <div className="code-preview code-preview--single">ActiveMods={getActiveModIds(mapCode, mods).join(',') || '(未启用 MOD)'}</div>
+        {serverMapsByCode.get(mapCode)?.requiredMod && <Paragraph>地图所需 MOD {serverMapsByCode.get(mapCode)?.requiredMod} 随实例启动加载。</Paragraph>}
         <Paragraph type="secondary">ASA 使用 CurseForge MOD ID。管理器保存时会按当前顺序写入 <code>[ServerSettings]</code>。</Paragraph>
       </SectionCard>
     </AccordionGroup>
@@ -869,7 +894,7 @@ export default memo(function ConfigPanel({ instance, config, mods, dirty, baseli
     <div className="config-panel">
       {contextHolder}
       <div className="config-panel__title">
-        <div className="config-title-text"><span className="ark-mark">✣</span><span>实例配置编辑</span><span className="config-title-separator">/</span><strong>{instance.name}</strong><span>·</span><span>{mapName}</span></div>
+        <div className="config-title-text"><span className="ark-mark">✣</span><span>实例配置编辑</span><span className="config-title-separator">/</span><strong>{instance.name}</strong><span>·</span><span>{getInstanceMapDisplay(instance, language).name}</span></div>
         <Space>
           {dirty && <Tag color="gold">有未保存修改</Tag>}
           <Tag color={instance.status === 'running' ? 'success' : instance.status === 'error' ? 'error' : ['starting', 'stopping', 'updating', 'backingUp'].includes(instance.status) ? 'processing' : 'default'}>
@@ -889,7 +914,7 @@ export default memo(function ConfigPanel({ instance, config, mods, dirty, baseli
       <ConfigTabs tabs={tabsWithSearchState} />
       <div className="panel-footer-actions">
         <div className="panel-footer-actions__buttons">
-          <DirectoryReload key={instance.id} instance={instance} config={config} baseline={baseline} mods={mods} savedMods={savedMods} onAdopt={onAdopt} disabled={!!actionsDisabled}/>
+          <DirectoryReload key={instance.id} instance={{ ...instance, map, mapCode, installPath }} config={config} baseline={baseline} mods={mods} savedMods={savedMods} onAdopt={onAdopt} disabled={!!actionsDisabled}/>
           <Button loading={configOperation === 'save'} disabled={actionsDisabled} onClick={onSave}>仅保存配置</Button>
           <Button type="primary" icon={<ReloadOutlined />} loading={configOperation === 'apply'} disabled={actionsDisabled} onClick={onApply}>保存并应用重启</Button>
         </div>

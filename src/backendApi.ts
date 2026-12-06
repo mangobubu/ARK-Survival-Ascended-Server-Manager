@@ -1,5 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { getWebApiBaseUrl, isTauriRuntime } from './runtime'
+import { resolveMapSelection } from './data'
 import type { ApiPluginAction, ApiPluginResource, InstalledApiPlugin } from './apiPlugins'
 import type {
   AddInstancePayload,
@@ -17,6 +18,7 @@ import type {
   ImportResult,
   ImportedServerConfigPreview,
   InstanceDirectoryListing,
+  InstanceDetailsEdits,
   InstancePortKind,
   JobProgress,
   LogClearScope,
@@ -237,11 +239,17 @@ export const getInstanceConfig = (instanceId: string) => invokeCommand<Partial<S
 
 export const getInstanceMods = (instanceId: string) => invokeCommand<ModItem[]>('get_instance_mods', { instanceId })
 
-export const saveInstanceConfig = (instanceId: string, config: ServerConfig, mods: ModItem[], sourceClientId?: string) =>
-  invokeCommand<ServerInstance>('save_instance_config', { instanceId, config, mods, sourceClientId })
-
-export const applyInstanceConfig = (instanceId: string, config: ServerConfig, mods: ModItem[], sourceClientId?: string) =>
-  invokeCommand<ServerInstance>('apply_instance_config', { instanceId, config, mods, sourceClientId })
+export function submitInstanceConfig(
+  command: 'save_instance_config' | 'apply_instance_config',
+  instanceId: string,
+  config: ServerConfig,
+  mods: ModItem[],
+  edits: InstanceDetailsEdits,
+  sourceClientId: string,
+) {
+  const details = { ...edits, map: edits.map && resolveMapSelection(edits.map) }
+  return invokeCommand<ServerInstance>(command, { instanceId, config, mods, details, sourceClientId })
+}
 
 export const updateInstanceMods = (instanceId: string, mods: ModItem[]) =>
   invokeCommand<ModItem[]>('update_instance_mods', { instanceId, mods })

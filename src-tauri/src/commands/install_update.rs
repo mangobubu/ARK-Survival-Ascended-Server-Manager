@@ -2,7 +2,7 @@ use crate::{
     app_state::AppRuntime,
     command_events::{emit_progress, emit_status},
     instance_config_commands,
-    models::{JobProgress, ServerInstance, ServerStatus},
+    models::{InstanceConfigDraft, JobProgress, ServerInstance, ServerStatus},
     server_log_events::{emit_instance_status_logs, emit_server_console_log},
     server_version::read_installed_server_version,
     steamcmd_update_runner::{UPDATE_CANCELLED_MESSAGE, run_steamcmd_update_with_retry},
@@ -143,8 +143,11 @@ async fn run_install_update(
         app,
         runtime,
         &instance.id,
-        runtime.get_config(&instance.id)?,
-        runtime.get_mods(&instance.id)?,
+        InstanceConfigDraft::new(
+            runtime.get_config(&instance.id)?,
+            runtime.get_mods(&instance.id)?,
+            None,
+        ),
         None,
         emit_server_console_log,
     )?;

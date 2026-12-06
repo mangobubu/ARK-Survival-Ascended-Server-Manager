@@ -10,11 +10,7 @@ use crate::{
 };
 use plan::prepare;
 pub(crate) use review::{Decision, Outcome, Preview, ProfileFile};
-use std::{
-    collections::{BTreeMap, HashSet},
-    fs,
-    path::Path,
-};
+use std::collections::{BTreeMap, HashSet};
 use tauri::{AppHandle, State};
 
 #[derive(Clone, Default)]
@@ -36,24 +32,6 @@ impl Reservations {
         }
         Ok(used)
     }
-}
-
-// 校验实际将读取或写入的目标；缺少的 INI 也要检查其最近的现存父目录。
-fn inside(root: &Path, path: &Path) -> Result<(), String> {
-    for candidate in path.ancestors() {
-        match fs::symlink_metadata(candidate) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e.to_string()),
-            Ok(_) => {
-                let resolved = candidate.canonicalize().map_err(|e| e.to_string())?;
-                if resolved.starts_with(root) {
-                    return Ok(());
-                }
-                break;
-            }
-        }
-    }
-    Err("配置或日志路径位于所选实例目录之外".into())
 }
 
 fn validate_files(files: &[ProfileFile]) -> Result<(), String> {

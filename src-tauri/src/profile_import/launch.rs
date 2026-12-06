@@ -123,7 +123,7 @@ pub(super) fn latest_launch(root: &Path) -> Result<Launch, String> {
     if !dir.is_dir() {
         return Ok(Launch::default());
     }
-    super::inside(root, &dir)?;
+    crate::path_security::ensure_instance_entry_inside(root, &dir)?;
     let mut logs = Vec::new();
     for entry in fs::read_dir(&dir).map_err(|e| format!("无法读取启动日志目录：{e}"))? {
         let entry = entry.map_err(|e| e.to_string())?;
@@ -140,7 +140,7 @@ pub(super) fn latest_launch(root: &Path) -> Result<Launch, String> {
     }
     logs.sort_unstable_by(|a, b| b.cmp(a));
     for (_, path) in logs {
-        super::inside(root, &path)?;
+        crate::path_security::ensure_instance_entry_inside(root, &path)?;
         let mut bytes = Vec::new();
         fs::File::open(path)
             .and_then(|f| f.take(512 * 1024).read_to_end(&mut bytes))

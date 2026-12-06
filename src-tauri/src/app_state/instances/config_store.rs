@@ -1,7 +1,7 @@
 use crate::{
     app_state::{AppRuntime, ManagerData, normalize_required_rcon_config},
     instance_runtime_config::instance_with_config_metadata,
-    models::{ModItem, ServerInstance},
+    models::{InstanceDetailsEdits, ModItem, ServerInstance},
 };
 use serde_json::{Value, json};
 
@@ -25,10 +25,12 @@ impl AppRuntime {
         instance_id: &str,
         config: Value,
         mods: Vec<ModItem>,
+        details: &InstanceDetailsEdits,
     ) -> Result<ServerInstance, String> {
         let config = normalize_required_rcon_config(config)?;
         self.persist_change(|data| {
-            let (index, updated) = validated_instance_metadata(data, instance_id, &config)?;
+            let (index, updated) =
+                validated_instance_metadata(data, instance_id, &config, details)?;
             data.instances[index] = updated.clone();
             data.configs.insert(instance_id.to_owned(), config);
             data.mods.insert(instance_id.to_owned(), mods);
@@ -40,9 +42,11 @@ impl AppRuntime {
         &self,
         instance_id: &str,
         config: &Value,
+        details: &InstanceDetailsEdits,
     ) -> Result<ServerInstance, String> {
         let data = self.lock()?;
-        validated_instance_metadata(&data, instance_id, config).map(|(_, instance)| instance)
+        validated_instance_metadata(&data, instance_id, config, details)
+            .map(|(_, instance)| instance)
     }
 }
 
@@ -50,6 +54,7 @@ fn validated_instance_metadata(
     data: &ManagerData,
     instance_id: &str,
     config: &Value,
+    details: &InstanceDetailsEdits,
 ) -> Result<(usize, ServerInstance), String> {
     let instance_index = data
         .instances
@@ -57,6 +62,6 @@ fn validated_instance_metadata(
         .position(|item| item.id == instance_id)
         .ok_or_else(|| format!("未找到服务器实例：{instance_id}"))?;
     let current = &data.instances[instance_index];
-    let updated = instance_with_config_metadata(&data.instances, current, config)?;
+    let updated = instance_with_config_metadata(&data.instances, current, config, details)?;
     Ok((instance_index, updated))
 }

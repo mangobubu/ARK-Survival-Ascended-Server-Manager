@@ -2,7 +2,7 @@ use crate::{
     app_state::{AppRuntime, normalize_required_rcon_config},
     ark_config,
     command_events::{InstanceLogEmitter, emit_instance_log},
-    models::{ModItem, ServerInstance},
+    models::{InstanceConfigDraft, InstanceDetailsEdits, ModItem, ServerInstance, ServerStatus},
     sync_events::{INSTANCE_CONFIG_CHANGED_EVENT, INSTANCES_CHANGED_EVENT},
     window_controls, windows_firewall,
 };
@@ -31,18 +31,41 @@ pub(crate) fn get_instance_mods_for_runtime(
 pub(crate) fn write_instance_config(
     runtime: &AppRuntime,
     instance_id: &str,
-    config: Value,
-    mods: Vec<ModItem>,
+    draft: InstanceConfigDraft,
 ) -> Result<(ServerInstance, ark_config::AppliedConfig), String> {
+    let InstanceConfigDraft {
+        config,
+        mods,
+        details,
+    } = draft;
     validate_mods(&mods)?;
     let config = normalize_required_rcon_config(config)?;
-    let instance = runtime.validate_config_metadata(instance_id, &config)?;
-    let previous = runtime.get_config(instance_id)?;
-    let applied = ark_config::apply_with_previous(&instance, &config, &mods, Some(&previous))?;
-    let instance = match runtime.save_config_and_mods(instance_id, applied.config.clone(), mods) {
-        Ok(instance) => instance,
-        Err(error) => return Err(applied.backups.restore(error)),
+    let instance = runtime.validate_config_metadata(instance_id, &config, &details)?;
+    let current = runtime.get_instance(instance_id)?;
+    let new_directory = instance.install_path != current.install_path;
+    if (new_directory || instance.map_code != current.map_code)
+        && (!matches!(current.status, ServerStatus::Stopped | ServerStatus::Error)
+            || runtime.lock_processes()?.contains_key(instance_id)
+            || current
+                .pid
+                .map(crate::steamcmd_process::process_is_running)
+                .transpose()?
+                .unwrap_or(false))
+    {
+        return Err("切换地图或实例目录请先停止实例，或使用“保存并应用重启”".into());
+    }
+    // 旧目录的配置不是新目录现有 INI 的比较基准。
+    let previous = if new_directory {
+        None
+    } else {
+        Some(runtime.get_config(instance_id)?)
     };
+    let applied = ark_config::apply_with_previous(&instance, &config, &mods, previous.as_ref())?;
+    let instance =
+        match runtime.save_config_and_mods(instance_id, applied.config.clone(), mods, &details) {
+            Ok(instance) => instance,
+            Err(error) => return Err(applied.backups.restore(error)),
+        };
     Ok((instance, applied))
 }
 
@@ -50,12 +73,11 @@ pub(crate) fn save_config_for_runtime(
     app: &AppHandle,
     runtime: &AppRuntime,
     instance_id: &str,
-    config: Value,
-    mods: Vec<ModItem>,
+    draft: InstanceConfigDraft,
     source_client_id: Option<&str>,
     emit_log: InstanceLogEmitter,
 ) -> Result<ServerInstance, String> {
-    let (instance, applied) = write_instance_config(runtime, instance_id, config, mods)?;
+    let (instance, applied) = write_instance_config(runtime, instance_id, draft)?;
     let firewall_rules = windows_firewall::ensure_instance_firewall_rules(&instance)?;
     emit_log(
         app,
@@ -92,8 +114,7 @@ pub(crate) fn save_config_with_operation_for_runtime(
     app: &AppHandle,
     runtime: &AppRuntime,
     instance_id: &str,
-    config: Value,
-    mods: Vec<ModItem>,
+    draft: InstanceConfigDraft,
     source_client_id: Option<String>,
 ) -> Result<ServerInstance, String> {
     let _configuration_operation = runtime.begin_configuration_operation()?;
@@ -102,8 +123,7 @@ pub(crate) fn save_config_with_operation_for_runtime(
         app,
         runtime,
         instance_id,
-        config,
-        mods,
+        draft,
         source_client_id.as_deref(),
         emit_instance_log,
     )
@@ -117,7 +137,7 @@ pub(crate) fn update_instance_mods_for_runtime(
 ) -> Result<Vec<ModItem>, String> {
     validate_mods(&mods)?;
     let config = runtime.get_config(instance_id)?;
-    runtime.save_config_and_mods(instance_id, config, mods.clone())?;
+    runtime.save_config_and_mods(instance_id, config, mods.clone(), &Default::default())?;
     publish_instance_config_changed(app, runtime, instance_id, None)?;
     publish_instances_changed(app);
     Ok(mods)
@@ -171,14 +191,14 @@ pub fn save_instance_config(
     instance_id: String,
     config: Value,
     mods: Vec<ModItem>,
+    details: Option<InstanceDetailsEdits>,
     source_client_id: Option<String>,
 ) -> Result<ServerInstance, String> {
     save_config_with_operation_for_runtime(
         &app,
         runtime.inner(),
         &instance_id,
-        config,
-        mods,
+        InstanceConfigDraft::new(config, mods, details),
         source_client_id,
     )
     .map(|instance| runtime.with_instance_details(instance))

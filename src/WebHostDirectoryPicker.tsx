@@ -14,7 +14,7 @@ import type { HostDirectoryListing } from './types'
 const { Text } = Typography
 
 interface WebHostDirectoryPickerProps {
-  purpose?: 'server' | 'cluster'
+  purpose?: 'server' | 'cluster' | 'instance'
   open: boolean
   initialPath: string
   choosing: boolean

@@ -17,7 +17,7 @@ import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { open } from '@tauri-apps/plugin-dialog'
 import { Button, Empty, message, Modal, Space, Splitter, Typography } from 'antd'
 import type { MenuProps } from 'antd'
-import { defaultConfig } from './data'
+import { defaultConfig, mapSelectionError } from './data'
 import {
   Logo,
   PanelLoading,
@@ -37,7 +37,6 @@ import InstanceTable from './InstanceTable'
 import WebInstanceFileManagerDialog from './WebInstanceFileManagerDialog'
 import AppChildDialog, { type WebDialogState } from './AppChildDialog'
 import {
-  applyInstanceConfig,
   checkModUpdates,
   createBackup,
   deleteInstance as deleteInstanceCommand,
@@ -53,7 +52,7 @@ import {
   openDirectoryPath,
   openInstanceDirectory,
   refreshInstanceStatus,
-  saveInstanceConfig,
+  submitInstanceConfig,
   startInstance as startInstanceCommand,
   stopConfirmedInstance,
 } from './backendApi'
@@ -72,6 +71,7 @@ import {
 } from './syncEvents'
 import type {
   GlobalSettings,
+  InstanceDetailsEdits,
   JobProgress,
   LogLine,
   ModItem,
@@ -90,6 +90,13 @@ const appVersionLabel = `v${__APP_VERSION__} Rust Backend`
 const configEditorId = crypto.getRandomValues(new Uint32Array(4)).join('-')
 
 type ConfigOperationKind = 'save' | 'apply'
+
+function draftValidationError(config: ServerConfig, details: InstanceDetailsEdits) {
+  if (!config.sessionName.trim()) return '请输入实例名称'
+  if (details.installPath !== undefined && !details.installPath.trim()) return '请输入实例目录'
+  if (!config.adminPassword) return '请先设置管理员密码，RCON 必须保持启用'
+  return details.map && mapSelectionError(details.map)
+}
 
 interface ConfigOperation {
   id: number
@@ -143,6 +150,8 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
   const [selectedId, setSelectedId] = useState('')
   const [selectedRows, setSelectedRows] = useState<Key[]>([])
   const [config, setConfig] = useState<ServerConfig>(defaultConfig)
+  const [details, setDetails] = useState<InstanceDetailsEdits>({})
+  const [configLoad, setConfigLoad] = useState<{ id: string; error?: string }>({ id: '' })
   const [mods, setMods] = useState<ModItem[]>([])
   const clusterLogRef = useRef<ClusterLogHandle>(null)
   const [dirty, setDirty] = useState(false)
@@ -160,6 +169,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
   const instancesRef = useRef<ServerInstance[]>([])
   const selectedIdRef = useRef('')
   const configRevisionRef = useRef(0)
+  const configLoadSequence = useRef(0)
   const configOperationRef = useRef<ConfigOperation | null>(null)
   const configOperationSequenceRef = useRef(0)
   const applyConfirmationOpenRef = useRef(false)
@@ -169,6 +179,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
   const [modal, modalContext] = Modal.useModal()
 
   const selected = instances.find((item) => item.id === selectedId)
+  const draftReady = !!selected && selected.id === configLoad.id && !configLoad.error
   const selectedItems = useMemo(() => {
     const ids = new Set(selectedRows)
     return instances.filter(item => ids.has(item.id))
@@ -293,17 +304,25 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
 
   const loadInstanceDetails = useCallback(async (instanceId: string) => {
     if (!instanceId) return
-    const [loadedConfig, loadedMods] = await Promise.all([
-      getInstanceConfig(instanceId),
-      getInstanceMods(instanceId),
-    ])
-    if (selectedIdRef.current !== instanceId) return
-    configRevisionRef.current += 1
-    savedConfigRef.current = loadedConfig
-    savedModsRef.current = loadedMods
-    setConfig(enforceRequiredRconConfig({ ...defaultConfig, ...loadedConfig }))
-    setMods(loadedMods)
-    setDirty(false)
+    const sequence = ++configLoadSequence.current
+    setConfigLoad({ id: '' })
+    try {
+      const [loadedConfig, loadedMods] = await Promise.all([getInstanceConfig(instanceId), getInstanceMods(instanceId)])
+      if (selectedIdRef.current !== instanceId || configLoadSequence.current !== sequence) return
+      configRevisionRef.current += 1
+      savedConfigRef.current = loadedConfig
+      savedModsRef.current = loadedMods
+      const name = instancesRef.current.find(item => item.id === instanceId)?.name ?? defaultConfig.sessionName
+      setConfig(enforceRequiredRconConfig({ ...defaultConfig, sessionName: name, ...loadedConfig }))
+      setConfigLoad({ id: instanceId })
+      setDetails({})
+      setMods(loadedMods)
+      setDirty(false)
+    } catch (error) {
+      if (selectedIdRef.current === instanceId && configLoadSequence.current === sequence) {
+        setConfigLoad({ id: instanceId, error: String(error) })
+      }
+    }
   }, [])
 
   const updateJobProgressFromLogs = useCallback((lines: LogLine[]) => {
@@ -321,10 +340,8 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
   }, [loadInstances, messageApi, refreshLogs])
 
   useEffect(() => {
-    if (selectedId) void loadInstanceDetails(selectedId).catch((error) => {
-      messageApi.error(`加载实例配置失败：${String(error)}`)
-    })
-  }, [loadInstanceDetails, messageApi, selectedId])
+    void loadInstanceDetails(selectedId)
+  }, [loadInstanceDetails, selectedId])
 
   useEffect(() => {
     let pending = false
@@ -399,14 +416,17 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
     if (payload.sourceClientId === configEditorId) return
     replaceInstance(payload.instance)
     if (payload.instanceId !== selectedIdRef.current) return
-    if (dirty) {
+    if (dirty && draftReady) {
       messageApi.info('检测到另一端已更新当前实例配置；已保留你本地尚未保存的编辑')
       return
     }
     configRevisionRef.current += 1
+    configLoadSequence.current += 1
     savedConfigRef.current = payload.config
     savedModsRef.current = payload.mods
-    setConfig(enforceRequiredRconConfig({ ...defaultConfig, ...payload.config }))
+    setConfig(enforceRequiredRconConfig({ ...defaultConfig, sessionName: payload.instance.name, ...payload.config }))
+    setConfigLoad({ id: payload.instanceId })
+    setDetails({})
     setMods(payload.mods)
     setDirty(false)
   })
@@ -595,27 +615,34 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
     savedModsRef.current = submittedMods
     if (configRevisionRef.current !== revision) return
     setConfig(enforceRequiredRconConfig({ ...defaultConfig, ...stored }))
+    setDetails({})
     setDirty(false)
   }, [])
 
+  const prepareConfig = useCallback(() => {
+    const next = enforceRequiredRconConfig(config)
+    const problem = draftValidationError(next, details)
+    if (problem) {
+      messageApi.warning(problem)
+      return null
+    }
+    return { ...next, sessionName: next.sessionName.trim() }
+  }, [config, details, messageApi])
+
   const saveConfig = useCallback(async () => {
-    if (!selected) return
+    if (!selected || !draftReady) return
     if (configOperationRef.current || applyConfirmationOpenRef.current) {
       messageApi.warning('已有配置操作正在进行，请等待当前操作完成')
       return
     }
-    const nextConfig = enforceRequiredRconConfig(config)
-    if (!nextConfig.adminPassword) {
-      setConfig(nextConfig)
-      messageApi.warning('请先设置管理员密码，RCON 必须保持启用')
-      return
-    }
+    const nextConfig = prepareConfig()
+    if (!nextConfig) return
     const targetInstanceId = selected.id
     const submittedRevision = configRevisionRef.current
     const operation = beginConfigOperation(targetInstanceId, 'save')
     if (!operation) return
     try {
-      const updated = await saveInstanceConfig(targetInstanceId, nextConfig, mods, configEditorId)
+      const updated = await submitInstanceConfig('save_instance_config', targetInstanceId, nextConfig, mods, details, configEditorId)
       replaceInstance(updated)
       await refreshSavedDraft(targetInstanceId, submittedRevision, mods)
       await refreshLogsAfterConfigOperation()
@@ -625,10 +652,10 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
     } finally {
       finishConfigOperation(operation)
     }
-  }, [beginConfigOperation, config, finishConfigOperation, messageApi, mods, refreshLogsAfterConfigOperation, refreshSavedDraft, replaceInstance, selected])
+  }, [beginConfigOperation, details, draftReady, finishConfigOperation, messageApi, mods, prepareConfig, refreshLogsAfterConfigOperation, refreshSavedDraft, replaceInstance, selected])
 
   const applyConfig = useCallback(() => {
-    if (!selected) return
+    if (!selected || !draftReady) return
     if (configOperationRef.current || applyConfirmationOpenRef.current) {
       messageApi.warning('已有配置操作正在进行，请等待当前操作完成')
       return
@@ -637,12 +664,8 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
       messageApi.warning('实例正在执行生命周期任务，请等待当前操作完成')
       return
     }
-    const nextConfig = enforceRequiredRconConfig(config)
-    if (!nextConfig.adminPassword) {
-      setConfig(nextConfig)
-      messageApi.warning('请先设置管理员密码，RCON 必须保持启用')
-      return
-    }
+    const nextConfig = prepareConfig()
+    if (!nextConfig) return
     const targetInstance = selected
     const submittedRevision = configRevisionRef.current
     applyConfirmationOpenRef.current = true
@@ -670,7 +693,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
           return
         }
         try {
-          const updated = await applyInstanceConfig(targetInstance.id, nextConfig, mods, configEditorId)
+          const updated = await submitInstanceConfig('apply_instance_config', targetInstance.id, nextConfig, mods, details, configEditorId)
           replaceInstance(updated)
           await refreshSavedDraft(targetInstance.id, submittedRevision, mods)
           await refreshLogsAfterConfigOperation()
@@ -682,7 +705,13 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
         }
       },
     })
-  }, [beginConfigOperation, config, finishConfigOperation, messageApi, modal, mods, refreshLogsAfterConfigOperation, refreshSavedDraft, replaceInstance, selected, selectedLifecycleBusy])
+  }, [beginConfigOperation, details, draftReady, finishConfigOperation, messageApi, modal, mods, prepareConfig, refreshLogsAfterConfigOperation, refreshSavedDraft, replaceInstance, selected, selectedLifecycleBusy])
+
+  const updateDetails = useCallback((changes: InstanceDetailsEdits) => {
+    configRevisionRef.current += 1
+    setDetails(current => ({ ...current, ...changes }))
+    setDirty(true)
+  }, [])
 
   const updateConfig = useCallback(<K extends keyof ServerConfig>(key: K, value: ServerConfig[K]) => {
     configRevisionRef.current += 1
@@ -1047,8 +1076,8 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
         <div className="topbar__actions" data-tauri-drag-region="false">
           <Button icon={<PlayCircleFilled />} disabled={selectedRows.length === 0} onClick={() => void runForSelected((item) => startInstance(item))}>启动所选</Button>
           <Button danger icon={<StopFilled />} disabled={selectedRows.length === 0} onClick={() => confirmStopInstances(selectedItems)}>停止所选</Button>
-          <Button icon={<SaveOutlined />} loading={savingConfig} disabled={!selected || configOperationBusy || applyConfirmationOpen} onClick={() => void saveConfig()}>保存配置</Button>
-          <Button className="apply-button" icon={<ReloadOutlined />} loading={applyingConfig} disabled={!selected || configOperationBusy || applyConfirmationOpen || selectedLifecycleBusy} onClick={applyConfig}>应用并重启</Button>
+          <Button icon={<SaveOutlined />} loading={savingConfig} disabled={!draftReady || configOperationBusy || applyConfirmationOpen} onClick={() => void saveConfig()}>保存配置</Button>
+          <Button className="apply-button" icon={<ReloadOutlined />} loading={applyingConfig} disabled={!draftReady || configOperationBusy || applyConfirmationOpen || selectedLifecycleBusy} onClick={applyConfig}>应用并重启</Button>
           <Button icon={<SettingOutlined />} aria-label="全局设置" onClick={openSettingsWindow} />
         </div>
       </header>
@@ -1093,10 +1122,18 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
           </Splitter.Panel>
 
           <Splitter.Panel className="config-column" min="20%">
-            {selected ? (
+            {selected && configLoad.id === selected.id && configLoad.error ? (
+              <section className="surface config-panel">
+                <Empty description={`加载实例配置失败：${configLoad.error}`}>
+                  <Button onClick={() => void loadInstanceDetails(selected.id)}>重新加载</Button>
+                </Empty>
+              </section>
+            ) : selected && !draftReady ? <PanelLoading /> : selected ? (
               <Suspense fallback={<PanelLoading />}>
                 <ConfigPanel
                   instance={selected}
+                  details={details}
+                  onDetailsChange={updateDetails}
                   config={config}
                   mods={mods}
                   dirty={dirty}

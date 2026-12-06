@@ -11,7 +11,8 @@ use crate::{
         emit_instance_log, publish_instances_changed, publish_sync_event_best_effort,
     },
     models::{
-        AddInstancePayload, JobProgress, LogLine, LogSource, ModItem, ServerInstance, ServerLogKind,
+        AddInstancePayload, InstanceConfigDraft, InstanceDetailsEdits, JobProgress, LogLine,
+        LogSource, ModItem, ServerInstance, ServerLogKind,
     },
     path_security,
     server_lifecycle::{
@@ -77,6 +78,7 @@ pub async fn apply_instance_config(
     instance_id: String,
     config: Value,
     mods: Vec<ModItem>,
+    details: Option<InstanceDetailsEdits>,
     source_client_id: Option<String>,
 ) -> Result<ServerInstance, String> {
     let runtime = runtime.inner().clone();
@@ -84,8 +86,7 @@ pub async fn apply_instance_config(
         app,
         runtime,
         instance_id,
-        config,
-        mods,
+        InstanceConfigDraft::new(config, mods, details),
         source_client_id,
     )
     .await

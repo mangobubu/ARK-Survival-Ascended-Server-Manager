@@ -1,5 +1,5 @@
 import { inheritedIniDefaults } from './asaIniFields'
-import type { GlobalSettings, LogLine, ModItem, ServerConfig, ServerInstance } from './types'
+import type { GlobalSettings, LogLine, MapSelection, ModItem, ServerConfig, ServerInstance } from './types'
 import serverMapOptions from './serverMaps.json'
 
 export const defaultGlobalSettings: GlobalSettings = {
@@ -48,13 +48,33 @@ export const initialInstances: ServerInstance[] = []
 export { serverMapOptions }
 export const serverMapsByCode = new Map(serverMapOptions.map((map) => [map.code, map]))
 
+export function getMapSelection(code: string, name?: string | null): MapSelection {
+  if (serverMapsByCode.has(code)) return { code, kind: 'official' }
+  return { code, kind: name?.trim().toLowerCase() === 'fjordur' ? 'fjordur' : 'custom' }
+}
+
+export function resolveMapSelection(selection: MapSelection) {
+  const code = selection.code.trim()
+  return { code, name: selection.kind === 'fjordur' ? 'Fjordur' : serverMapsByCode.get(code)?.name ?? code }
+}
+
+export function mapSelectionError(selection?: MapSelection) {
+  if (!selection) return '请选择地图'
+  const code = selection.code.trim()
+  if (!code) return '请输入模组地图代号'
+  if (!/^[\p{L}\p{N}_./-]+$/u.test(code)) return '请输入单个关卡名或游戏资源路径'
+  if (selection.kind === 'fjordur' && serverMapOptions.some(map => map.code.toLowerCase() === code.toLowerCase())) {
+    return '该关卡已列在地图选项中，请选择对应地图'
+  }
+}
+
 export function getActiveModIds(mapCode: string, mods: ModItem[]) {
   const required = serverMapsByCode.get(mapCode)?.requiredMod
   const enabled = mods.filter(mod => mod.enabled).map(mod => mod.id.trim()).filter(Boolean)
   return required ? [required, ...enabled.filter(id => id !== required)] : enabled
 }
 
-export function getInstanceMapDisplay(instance: ServerInstance, language: GlobalSettings['language']) {
+export function getInstanceMapDisplay(instance: Pick<ServerInstance, 'map' | 'mapCode'>, language: GlobalSettings['language']) {
   const map = serverMapsByCode.get(instance.mapCode)
   return {
     name: (language === 'zh-CN' ? map?.zhName : map?.name) ?? instance.map,
