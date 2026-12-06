@@ -1,5 +1,5 @@
 import { Button, Input, InputNumber, Select } from 'antd'
-import type { ReactNode } from 'react'
+import { memo, type ReactNode } from 'react'
 import { iniFields, iniFieldVisible, type InstanceMap } from './asaIniFields'
 import { Field } from './configPanelLayout'
 import HostNetworkAddressSelect from './HostNetworkAddressSelect'
@@ -7,11 +7,38 @@ import type { ServerConfig } from './types'
 
 type Change = <K extends keyof ServerConfig>(key: K, value: ServerConfig[K]) => void
 
-export function renderIniFieldGroups(config: ServerConfig, onChange: Change, instance: InstanceMap) {
-  const groups: Partial<Record<string, ReactNode[]>> = {}
+type IniFieldGroups = Record<string, typeof iniFields>
+
+export function groupVisibleIniFields(instance: InstanceMap) {
+  const groups: IniFieldGroups = {}
   for (const field of iniFields) {
+    if (!iniFieldVisible(field.spec, instance)) continue
+    const group = groups[field.spec.group] ??= []
+    group.push(field)
+  }
+  return groups
+}
+
+interface IniGroupProps {
+  fields: typeof iniFields
+  config: ServerConfig
+  onChange: Change
+}
+
+export function renderIniFieldGroups(groups: IniFieldGroups, config: ServerConfig, onChange: Change, searching: boolean) {
+  const content: Partial<Record<string, ReactNode>> = {}
+  for (const [name, fields] of Object.entries(groups)) {
+    const props = { fields, config, onChange }
+    // 搜索需要读取字段标签和 INI 提示，平时等分组展开后再创建控件。
+    content[name] = searching ? renderIniControls(props) : <IniFieldGroup {...props} />
+  }
+  return content
+}
+
+function renderIniControls({ fields, config, onChange }: IniGroupProps) {
+  const controls: ReactNode[] = []
+  for (const field of fields) {
     const { spec } = field
-    if (!iniFieldVisible(spec, instance)) continue
     const defaultText = spec.default === true ? '开启' : spec.default === false ? '关闭' : spec.default
     const inherit = defaultText == null ? '沿用游戏默认' : '沿用游戏默认（' + defaultText + '）'
     let control: ReactNode
@@ -51,8 +78,9 @@ export function renderIniFieldGroups(config: ServerConfig, onChange: Change, ins
     const file = spec.section === 'ShooterGameMode' ? 'Game.ini' : 'GameUserSettings.ini'
     const section = spec.section === 'ShooterGameMode' ? '/Script/ShooterGame.ShooterGameMode' : spec.section
     const tip = file + ' [' + section + '] ' + spec.ini + '。' + spec.help + (spec.asaUnverified ? ' Wiki 尚未标注该 INI 项在 ASA 的适用性。' : '')
-    const group = groups[spec.group] ??= []
-    group.push(<Field key={field.key} label={spec.label} tip={tip} wide={field.kind === 'texts'}>{control}</Field>)
+    controls.push(<Field key={field.key} label={spec.label} tip={tip} wide={field.kind === 'texts'}>{control}</Field>)
   }
-  return groups
+  return controls
 }
+
+const IniFieldGroup = memo(renderIniControls)

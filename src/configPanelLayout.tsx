@@ -6,10 +6,17 @@ import {
   type ReactElement,
   type ReactNode,
   useContext,
+  useLayoutEffect,
+  useRef,
   useState,
 } from 'react'
 import { InfoCircleOutlined, RightOutlined } from '@ant-design/icons'
 import { Input, InputNumber, Space, Tooltip } from 'antd'
+
+export interface AccordionPosition {
+  section?: string | null
+  scrollTop?: number
+}
 
 const AccordionContext = createContext<{
   activeSection: string | null
@@ -17,19 +24,44 @@ const AccordionContext = createContext<{
   forceExpand: boolean
 } | null>(null)
 
-export function AccordionGroup({ children, className = '', forceExpand = false }: { children: ReactNode; className?: string; forceExpand?: boolean }) {
-  const [activeSection, setActiveSection] = useState<string | null>(null)
+export function AccordionGroup({ children, position, className = '', forceExpand = false }: { children: ReactNode; position: AccordionPosition; className?: string; forceExpand?: boolean }) {
+  const [activeSection, setSection] = useState(position.section ?? null)
+  const scroller = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const element = scroller.current
+    if (!element) return
+    element.scrollTop = position.scrollTop ?? 0
+    // 较短的页面会截断偏移。用户继续滚动前，保留给下个实例的原始位置。
+    let lastTop = element.scrollTop
+    const rememberScroll = () => {
+      const top = element.scrollTop
+      if (top === lastTop || !element.clientHeight) return
+      lastTop = top
+      position.scrollTop = top
+    }
+    element.addEventListener('scroll', rememberScroll, { passive: true })
+    return () => {
+      rememberScroll()
+      element.removeEventListener('scroll', rememberScroll)
+    }
+  }, [position])
+
+  function setActiveSection(section: string | null) {
+    position.section = section
+    setSection(section)
+  }
 
   return (
     <AccordionContext.Provider value={{ activeSection, setActiveSection, forceExpand }}>
-      <div className={`settings-accordion themed-scrollbar ${className}`}>{children}</div>
+      <div ref={scroller} className={`settings-accordion themed-scrollbar ${className}`}>{children}</div>
     </AccordionContext.Provider>
   )
 }
 
-export function SectionCard({ title, icon, note, children, className = '' }: { title: string; icon?: ReactNode; note?: string; children: ReactNode; className?: string }) {
+export function SectionCard({ title, sectionKey = title, icon, note, children, className = '' }: { title: string; sectionKey?: string; icon?: ReactNode; note?: string; children: ReactNode; className?: string }) {
   const accordion = useContext(AccordionContext)
-  const expanded = accordion?.forceExpand || !accordion || accordion.activeSection === title
+  const expanded = accordion?.forceExpand || !accordion || accordion.activeSection === sectionKey
 
   return (
     <section className={`setting-card ${expanded ? 'setting-card--expanded' : ''} ${className}`}>
@@ -39,7 +71,7 @@ export function SectionCard({ title, icon, note, children, className = '' }: { t
         aria-expanded={expanded}
         onClick={() => {
           if (!accordion || accordion.forceExpand) return
-          accordion.setActiveSection(expanded ? null : title)
+          accordion.setActiveSection(expanded ? null : sectionKey)
         }}
       >
         <span className="setting-card__icon">{icon}</span>

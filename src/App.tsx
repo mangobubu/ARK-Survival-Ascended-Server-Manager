@@ -34,6 +34,7 @@ import {
   parseSteamCmdProgressLog,
 } from './jobProgressView'
 import InstanceTable from './InstanceTable'
+import type { ConfigPanelNavigation } from './ConfigPanel'
 import WebInstanceFileManagerDialog from './WebInstanceFileManagerDialog'
 import AppChildDialog, { type WebDialogState } from './AppChildDialog'
 import {
@@ -152,6 +153,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
   const [config, setConfig] = useState<ServerConfig>(defaultConfig)
   const [details, setDetails] = useState<InstanceDetailsEdits>({})
   const [configLoad, setConfigLoad] = useState<{ id: string; error?: string }>({ id: '' })
+  const configNavigation = useRef<ConfigPanelNavigation>({ activeTab: 'basic', search: '', positions: {} })
   const [mods, setMods] = useState<ModItem[]>([])
   const clusterLogRef = useRef<ClusterLogHandle>(null)
   const [dirty, setDirty] = useState(false)
@@ -733,15 +735,19 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
   }, [])
 
   const handleCheckModUpdates = useCallback(async () => {
+    const instanceId = selectedIdRef.current
+    const loadSequence = configLoadSequence.current
+    const isCurrentDraft = () => selectedIdRef.current === instanceId && configLoadSequence.current === loadSequence
     setCheckingMods(true)
     try {
       const checked = await checkModUpdates(mods)
+      if (!isCurrentDraft()) return
       configRevisionRef.current += 1
       setMods(checked)
       setDirty(true)
       messageApi.success('MOD 列表已完成本地校验')
     } catch (error) {
-      messageApi.error(`MOD 检查失败：${String(error)}`)
+      if (isCurrentDraft()) messageApi.error(`MOD 检查失败：${String(error)}`)
     } finally {
       setCheckingMods(false)
     }
@@ -1131,6 +1137,8 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
             ) : selected && !draftReady ? <PanelLoading /> : selected ? (
               <Suspense fallback={<PanelLoading />}>
                 <ConfigPanel
+                  key={selected.id}
+                  navigation={configNavigation.current}
                   instance={selected}
                   details={details}
                   onDetailsChange={updateDetails}
