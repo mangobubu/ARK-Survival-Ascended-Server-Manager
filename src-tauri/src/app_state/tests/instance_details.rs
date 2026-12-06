@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-    ark_config, instance_config_commands::write_instance_config, models::InstanceConfigDraft,
+    ark_config, instance_config_commands::write_instance_config,
+    instance_config_import_paths::path_text, models::InstanceConfigDraft,
 };
 
 fn save_details(
@@ -68,7 +69,10 @@ fn 切换实例资料会写入新目录并保留旧存档() {
         ),
         ("周末服", "Club ARK", "活动日")
     );
-    assert_eq!(Path::new(&saved.install_path), destination);
+    assert_eq!(
+        saved.install_path,
+        path_text(&destination.canonicalize().unwrap())
+    );
     let arguments =
         ark_config::build_launch_arguments(&saved, &reloaded.get_config(&saved.id).unwrap(), &[]);
     assert!(arguments[0].starts_with("BobsMissions_WP?"));

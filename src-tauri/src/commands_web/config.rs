@@ -160,12 +160,14 @@ mod tests {
                 .install_path
                 .is_none()
         );
-        let destination = root.join("尚未创建");
-        args["details"] = json!({"installPath": destination});
+        let child_name = "尚未创建";
+        args["details"] = json!({"installPath": root.join(child_name)});
+        let expected = root.canonicalize().unwrap().join(child_name);
         assert_eq!(
             config_draft(&runtime, &args).unwrap().details.install_path,
-            Some(path_text(&destination))
+            Some(path_text(&expected))
         );
+        assert!(!expected.exists());
         for invalid in [
             root.clone(),
             root.join("../outside"),
