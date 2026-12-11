@@ -5,7 +5,7 @@ use crate::{
     models::{InstanceConfigDraft, JobProgress, ServerInstance, ServerStatus},
     server_log_events::{emit_instance_status_logs, emit_server_console_log},
     server_version::read_installed_server_version,
-    steamcmd::worker_executable,
+    steamcmd::{sync_update_manifests, worker_executable},
     steamcmd_update_runner::{UPDATE_CANCELLED_MESSAGE, run_steamcmd_update_with_retry},
 };
 use std::{
@@ -158,11 +158,22 @@ async fn run_install_update(
     )?;
 
     let settings = runtime.settings()?;
-    let steamcmd = worker_executable(Path::new(&settings.steam_cmd_path), slot, &cancel).await?;
+    let install_path = Path::new(&instance.install_path);
+    let root = Path::new(&settings.steam_cmd_path);
+    let steamcmd = worker_executable(root, slot, &cancel).await?;
+    let copied_manifests = sync_update_manifests(root, &steamcmd, install_path).await?;
     if cancel.load(Ordering::SeqCst) {
         return Err(UPDATE_CANCELLED_MESSAGE.to_string());
     }
-    let install_path = Path::new(&instance.install_path);
+    if copied_manifests > 0 {
+        let _ = emit_server_console_log(
+            app,
+            runtime,
+            &instance.name,
+            "info",
+            &format!("已从本机 SteamCMD 缓存补齐 {copied_manifests} 份更新所需的内容清单"),
+        );
+    }
     std::fs::create_dir_all(install_path)
         .map_err(|error| format!("无法创建实例目录 {}：{error}", install_path.display()))?;
     let detail = run_steamcmd_update_with_retry(
@@ -178,7 +189,16 @@ async fn run_install_update(
     if cancel.load(Ordering::SeqCst) {
         return Err(UPDATE_CANCELLED_MESSAGE.to_string());
     }
-
+    // 保存新安装的构建清单，供下一次升级或换槽使用。
+    if let Err(error) = sync_update_manifests(root, &steamcmd, install_path).await {
+        let _ = emit_server_console_log(
+            app,
+            runtime,
+            &instance.name,
+            "warn",
+            &format!("服务端文件已更新，缓存新版本内容清单失败：{error}"),
+        );
+    }
     let updated = instance_config_commands::save_config_for_runtime(
         app,
         runtime,

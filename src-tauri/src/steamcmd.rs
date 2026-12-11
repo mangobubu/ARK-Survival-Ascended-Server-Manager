@@ -1,6 +1,9 @@
+mod depot_cache;
 mod install;
 mod worker;
-pub(crate) use worker::worker_executable;
+pub(crate) use worker::{sync_update_manifests, worker_executable};
+
+const WORKERS_DIRECTORY: &str = "asa-update-workers";
 
 use serde::Serialize;
 use std::path::Path;

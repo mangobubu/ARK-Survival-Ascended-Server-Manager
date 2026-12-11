@@ -6,7 +6,7 @@ use crate::{
     command_events::{emit_progress, emit_progress_with_transfer},
     models::{JobProgress, ServerInstance},
     server_log_events::emit_server_console_log,
-    steamcmd_progress::tail_detail,
+    steamcmd_progress::{app_update_outcome, tail_detail},
     steamcmd_update_monitor::spawn_manifest_progress_monitor,
     steamcmd_update_output::{
         SteamCmdProgressSink, spawn_command_log_reader, transfer_snapshot, wait_for_log_readers,
@@ -27,6 +27,7 @@ use tokio::time::timeout;
 use super::{
     UPDATE_CANCELLED_MESSAGE,
     command::{build_steamcmd_update_command, command_log_message},
+    content_log::ContentLog,
 };
 
 pub(super) async fn run_steamcmd_update(
@@ -65,6 +66,7 @@ pub(super) async fn run_steamcmd_update(
 
     #[cfg(windows)]
     {
+        let content_log = ContentLog::before_launch(steamcmd);
         let mut child = command
             .spawn()
             .map_err(|error| format!("无法启动 SteamCMD：{error}"))?;
@@ -140,9 +142,21 @@ pub(super) async fn run_steamcmd_update(
         manifest_monitor.abort();
         wait_for_log_readers(readers).await;
 
-        if !status.success() {
-            let fallback = format!("SteamCMD 安装/更新失败，退出代码：{status}");
-            return Err(tail_detail(&output_tail, &fallback));
+        let detail = tail_detail(
+            &output_tail,
+            if status.success() {
+                "SteamCMD 安装/更新完成"
+            } else {
+                ""
+            },
+        );
+        if !status.success() || app_update_outcome(&detail) == Some(false) {
+            let error = if detail.is_empty() || app_update_outcome(&detail) == Some(true) {
+                format!("SteamCMD 安装/更新失败，退出代码：{status}")
+            } else {
+                detail
+            };
+            return Err(content_log.explain(error));
         }
         let transfer = transfer_snapshot(&progress_sink);
         emit_progress_with_transfer(
@@ -156,11 +170,8 @@ pub(super) async fn run_steamcmd_update(
             transfer,
         )?;
         if !ark_config::asa_server_executable(install_path).is_file() {
-            return Err(tail_detail(
-                &output_tail,
-                "SteamCMD 执行完成，但未找到 ASA 服务端可执行文件",
-            ));
+            return Err("SteamCMD 执行完成，但未找到 ASA 服务端可执行文件".into());
         }
-        Ok(tail_detail(&output_tail, "SteamCMD 安装/更新完成"))
+        Ok(detail)
     }
 }

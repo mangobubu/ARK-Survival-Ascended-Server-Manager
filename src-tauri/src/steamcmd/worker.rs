@@ -1,9 +1,28 @@
-use super::install::initialize_steamcmd;
+use super::{
+    WORKERS_DIRECTORY, depot_cache::sync_installed_manifests, install::initialize_steamcmd,
+};
 use crate::steamcmd_update_runner::UPDATE_CANCELLED_MESSAGE;
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
+
+pub(crate) async fn sync_update_manifests(
+    root: &Path,
+    executable: &Path,
+    install: &Path,
+) -> Result<usize, String> {
+    let worker = executable
+        .parent()
+        .ok_or("缺少 SteamCMD 工作目录")?
+        .to_owned();
+    let root = root.to_owned();
+    let install = install.to_owned();
+    tokio::task::spawn_blocking(move || sync_installed_manifests(&root, &worker, &install))
+        .await
+        .map_err(|error| format!("读取 Steam 内容清单缓存失败：{error}"))?
+        .map_err(|error| format!("准备 ASA 更新所需的内容清单失败：{error}"))
+}
 
 pub(crate) async fn worker_executable(
     root: &Path,
@@ -19,7 +38,7 @@ pub(crate) async fn worker_executable(
     }
 
     // 每个并发槽位独占一个客户端。只复制启动程序，账号、库清单和服务端文件不随之复制。
-    let directory = root.join("asa-update-workers").join((slot + 1).to_string());
+    let directory = root.join(WORKERS_DIRECTORY).join((slot + 1).to_string());
     let executable = directory.join("steamcmd.exe");
     let ready = directory.join(".initialized");
     let client = directory.join("steamclient.dll");

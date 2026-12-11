@@ -15,15 +15,19 @@ fn hides_windows_verbatim_prefix_from_preview_paths() {
 }
 
 #[test]
-fn detects_genesis_part_one_from_flat_and_per_map_saves() {
-    for save_folder in ["SavedArks", "SavedArks/Genesis_WP"] {
-        let root = tempfile::tempdir().expect("创建服务端目录");
-        let saves = root.path().join("ShooterGame/Saved").join(save_folder);
-        fs::create_dir_all(&saves).expect("创建存档目录");
-        fs::write(saves.join("Genesis_WP.ark"), []).expect("写入创世纪1存档");
+fn detects_official_maps_from_flat_and_per_map_saves() {
+    for (map, name) in [
+        ("Genesis_WP", "Genesis: Part 1"),
+        ("Dragontopia_WP", "Dragontopia"),
+    ] {
+        for save_folder in ["SavedArks".to_owned(), format!("SavedArks/{map}")] {
+            let root = tempfile::tempdir().expect("创建服务端目录");
+            let saves = root.path().join("ShooterGame/Saved").join(save_folder);
+            fs::create_dir_all(&saves).expect("创建存档目录");
+            fs::write(saves.join(format!("{map}.ark")), []).expect("写入地图存档");
 
-        let (code, name) = infer_map_from_saved_arks(root.path()).expect("识别创世纪1存档");
-        assert_eq!(code, "Genesis_WP");
-        assert_eq!(name, "Genesis: Part 1");
+            let detected = infer_map_from_saved_arks(root.path()).expect("识别官方地图存档");
+            assert_eq!(detected, (map.to_owned(), name.to_owned()));
+        }
     }
 }

@@ -9,5 +9,6 @@
   { "name": "Valguero", "zhName": "瓦尔盖罗", "code": "Valguero_WP", "glyph": "△" },
   { "name": "Lost Colony", "zhName": "失落之地", "code": "LostColony_WP", "glyph": "◈" },
   { "name": "Genesis: Part 1", "zhName": "创世纪1", "code": "Genesis_WP", "glyph": "◎" },
+  { "name": "Dragontopia", "zhName": "龙之乌托邦", "code": "Dragontopia_WP", "glyph": "◇" },
   { "name": "Club ARK", "zhName": "方舟俱乐部", "code": "BobsMissions_WP", "glyph": "◆", "requiredMod": "1005639" }
 ]

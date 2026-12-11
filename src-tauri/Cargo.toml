@@ -1,6 +1,6 @@
 [package]
 name = "asa-server-manager"
-version = "0.5.1"
+version = "0.6.0"
 description = "ARK: Survival Ascended server manager prototype"
 authors = ["ASA Server Manager"]
 edition = "2024"
@@ -24,7 +24,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 ring = "0.17.14"
 rsa = { version = "0.9.10", features = ["pem", "sha2", "getrandom"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.10"
 tauri = { version = "2.11.4", features = ["tray-icon"] }
 tauri-plugin-dialog = "=2.6.0"
