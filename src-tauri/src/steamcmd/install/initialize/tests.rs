@@ -42,16 +42,21 @@ async fn streams_logs_before_process_exit_and_drains_final_lines() {
         ])
         .env(FIXTURE_ENV, "1");
     let lines = RefCell::new(Vec::new());
-    run_initialization(command, directory.path(), |line| {
-        let mut lines = lines.borrow_mut();
-        lines.push(line.to_string());
-        if ["stdout progress", "stderr message", "bootstrap progress"]
-            .iter()
-            .all(|expected| lines.iter().any(|line| line == expected))
-        {
-            fs::write(directory.path().join("received"), b"ok").unwrap();
-        }
-    })
+    run_initialization(
+        command,
+        directory.path(),
+        |line| {
+            let mut lines = lines.borrow_mut();
+            lines.push(line.to_string());
+            if ["stdout progress", "stderr message", "bootstrap progress"]
+                .iter()
+                .all(|expected| lines.iter().any(|line| line == expected))
+            {
+                fs::write(directory.path().join("received"), b"ok").unwrap();
+            }
+        },
+        None,
+    )
     .await
     .unwrap();
 

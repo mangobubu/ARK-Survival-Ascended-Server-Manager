@@ -84,7 +84,7 @@ export function InstanceJobProgress({ progress }: { progress?: JobProgress }) {
 }
 
 export function mergeJobProgress(previous: JobProgress | undefined, next: JobProgress): JobProgress {
-  if (next.phase === 'deployingApi' || previous?.phase === 'deployingApi') return next
+  if (next.phase === 'preparing' || next.phase === 'deployingApi' || previous?.phase === 'deployingApi') return next
   const previousHasBytes = (previous?.downloadedBytes ?? 0) > 0 || (previous?.totalBytes ?? 0) > 0
   const nextHasBytes = (next.downloadedBytes ?? 0) > 0 || (next.totalBytes ?? 0) > 0
 

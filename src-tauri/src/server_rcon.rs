@@ -83,7 +83,10 @@ pub(crate) async fn execute_rcon_command(
 ) -> Result<String, String> {
     runtime.check_recovery(&instance_id)?;
     let instance = runtime.get_instance(&instance_id)?;
-    if matches!(instance.status, ServerStatus::Stopped | ServerStatus::Error) {
+    if matches!(
+        instance.status,
+        ServerStatus::Stopped | ServerStatus::Queued | ServerStatus::Error
+    ) {
         return Err(format!(
             "{} 当前不是运行状态，无法执行 RCON 命令",
             instance.name

@@ -136,9 +136,8 @@ fn ensure_rule_specs(
     legacy_query_rule: Option<&str>,
 ) -> Result<(), String> {
     use std::{
-        fs,
+        io::Write,
         process::{Command, Output},
-        time::{SystemTime, UNIX_EPOCH},
     };
 
     use crate::reverse_proxy_runtime::{command_output_detail, hide_console_window};
@@ -156,15 +155,12 @@ fn ensure_rule_specs(
         format!("'{}'", value.replace('\'', "''"))
     }
 
-    fn write_elevated_script(commands: &[Vec<String>]) -> Result<std::path::PathBuf, String> {
-        let millis = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|error| format!("系统时间异常，无法生成防火墙提权脚本名：{error}"))?
-            .as_millis();
-        let script_path = std::env::temp_dir().join(format!(
-            "asa-server-manager-firewall-{}-{millis}.ps1",
-            std::process::id()
-        ));
+    fn write_elevated_script(commands: &[Vec<String>]) -> Result<tempfile::TempPath, String> {
+        let mut file = tempfile::Builder::new()
+            .prefix("asa-server-manager-firewall-")
+            .suffix(".ps1")
+            .tempfile()
+            .map_err(|error| format!("无法创建 Windows 防火墙临时脚本：{error}"))?;
         let mut script = String::from("$ErrorActionPreference = 'Stop'\n");
         for args in commands {
             let escaped_args = args
@@ -177,13 +173,13 @@ fn ensure_rule_specs(
             ));
         }
         script.push_str("exit 0\n");
-        fs::write(&script_path, script).map_err(|error| {
+        file.write_all(script.as_bytes()).map_err(|error| {
             format!(
                 "无法写入 Windows 防火墙提权脚本 {}：{error}",
-                script_path.display()
+                file.path().display()
             )
         })?;
-        Ok(script_path)
+        Ok(file.into_temp_path())
     }
 
     fn run_elevated(commands: &[Vec<String>]) -> Result<(), String> {
@@ -203,9 +199,7 @@ fn ensure_rule_specs(
         hide_console_window(&mut command);
         let output = command
             .output()
-            .map_err(|error| format!("无法启动 Windows 防火墙提权申请：{error}"));
-        let _ = fs::remove_file(&script_path);
-        let output = output?;
+            .map_err(|error| format!("无法启动 Windows 防火墙提权申请：{error}"))?;
         if output.status.success() {
             Ok(())
         } else {

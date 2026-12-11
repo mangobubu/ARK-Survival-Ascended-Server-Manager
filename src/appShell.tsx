@@ -37,6 +37,7 @@ export function statusMeta(status: ServerStatus) {
   if (status === 'stopping') return { color: 'processing', text: '◍ 停止中' }
   if (status === 'starting') return { color: 'processing', text: '◌ 启动中' }
   if (status === 'updating') return { color: 'processing', text: '↻ 更新中' }
+  if (status === 'queued') return { color: 'gold', text: '◷ 排队中' }
   if (status === 'backingUp') return { color: 'processing', text: '▣ 备份中' }
   if (status === 'error') return { color: 'error', text: '⊗ 异常' }
   return { color: 'default', text: '⊖ 已停止' }
@@ -48,7 +49,7 @@ export function isInstanceInactive(status: ServerStatus) {
 
 export function instanceStopAction(status: ServerStatus) {
   if (status === 'stopped' || status === 'stopping') return null
-  return status === 'updating' ? 'cancelUpdate' : 'stop'
+  return status === 'updating' || status === 'queued' ? 'cancelUpdate' : 'stop'
 }
 
 export function serverApiAction(item: ServerInstance) {

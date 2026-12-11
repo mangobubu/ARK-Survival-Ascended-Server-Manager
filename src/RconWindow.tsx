@@ -31,6 +31,7 @@ function statusText(status?: ServerStatus) {
     stopping: '停止中',
     starting: '启动中',
     updating: '更新中',
+    queued: '排队中',
     backingUp: '备份中',
     error: '异常',
   }
@@ -38,6 +39,7 @@ function statusText(status?: ServerStatus) {
 }
 
 function statusColor(status?: ServerStatus) {
+  if (status === 'queued') return 'gold'
   if (status === 'running') return 'success'
   if (status === 'error') return 'error'
   if (!status || status === 'starting' || status === 'stopping' || status === 'updating' || status === 'backingUp') return 'processing'

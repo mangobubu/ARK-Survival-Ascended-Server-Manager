@@ -1,6 +1,6 @@
 import type { IniOverrides } from './asaIniFields'
 
-export type ServerStatus = 'running' | 'stopped' | 'stopping' | 'starting' | 'updating' | 'backingUp' | 'error'
+export type ServerStatus = 'running' | 'stopped' | 'stopping' | 'starting' | 'queued' | 'updating' | 'backingUp' | 'error'
 
 export interface WebIpWhitelistEntry {
   value: string
@@ -64,6 +64,7 @@ export interface GlobalSettings {
   globalToggleShortcutKey: string
   hideTrayIconWhenMinimized: boolean
   autoUpdateOnStart: boolean
+  maxConcurrentUpdates: number
   autoRestartOnCrash: boolean
   maxBackupRetention: number
   curseforgeApiKey: string

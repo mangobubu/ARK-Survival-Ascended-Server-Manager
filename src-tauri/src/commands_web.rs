@@ -55,6 +55,13 @@ pub(crate) async fn handle_web_invoke(
         "install_or_update_instance" => {
             instances::install_or_update_instance(app, runtime, &args).await
         }
+        "enqueue_instance_updates" => {
+            support::to_json(crate::commands::enqueue_instance_updates_for_runtime(
+                &app,
+                &runtime,
+                support::required_arg(&args, "instanceIds")?,
+            ))
+        }
         "deploy_server_api" => support::to_json(
             crate::asa_server_api::deploy_for_runtime(
                 &app,

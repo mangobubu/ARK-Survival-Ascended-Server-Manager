@@ -175,11 +175,11 @@ export default memo(function InstanceTable({
       render: (_, item) => (
         <Space.Compact>
           <Tooltip title="启动"><Button size="small" type="text" icon={<PlayCircleFilled />} disabled={!isInstanceInactive(item.status)} onClick={(event) => { event.stopPropagation(); onStartInstance(item) }} /></Tooltip>
-          <Tooltip title="停止"><Button size="small" type="text" icon={<StopFilled />} danger={item.status === 'running'} disabled={!instanceStopAction(item.status)} onClick={(event) => { event.stopPropagation(); onStopInstance(item) }} /></Tooltip>
+          <Tooltip title={instanceStopAction(item.status) === 'cancelUpdate' ? '取消安装/更新' : '停止'}><Button size="small" type="text" icon={<StopFilled />} danger={item.status === 'running'} disabled={!instanceStopAction(item.status)} onClick={(event) => { event.stopPropagation(); onStopInstance(item) }} /></Tooltip>
           <Dropdown
             menu={{
               items: [
-                { key: 'install', label: '安装/更新', icon: <CloudDownloadOutlined /> },
+                { key: 'install', label: '安装/更新', icon: <CloudDownloadOutlined />, disabled: !isInstanceInactive(item.status) },
                 { key: 'deploy-api', label: serverApiAction(item), icon: <ApiOutlined />, disabled: !isInstanceInactive(item.status), title: isInstanceInactive(item.status) ? undefined : `请先停止实例再${serverApiAction(item)}` },
                 ...(item.serverApiInstalled ? [{ key: 'api-plugins', label: 'API 插件管理', icon: <AppstoreAddOutlined /> }] : []),
                 { key: 'backup', label: '创建备份', icon: <DatabaseOutlined /> },

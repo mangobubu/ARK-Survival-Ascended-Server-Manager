@@ -9,6 +9,7 @@ pub enum ServerStatus {
     Stopped,
     Stopping,
     Starting,
+    Queued,
     Updating,
     BackingUp,
     Error,

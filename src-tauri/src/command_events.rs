@@ -105,9 +105,8 @@ pub(crate) fn emit_progress_with_transfer(
         bytes_per_second: transfer.bytes_per_second,
     };
     if let Some(channel) = channel {
-        channel
-            .send(payload.clone())
-            .map_err(|error| format!("发送任务进度失败：{error}"))?;
+        // 发起更新的窗口可能已经关闭，后台任务与其他客户端仍继续接收进度。
+        let _ = channel.send(payload.clone());
     }
     publish_sync_event_best_effort(app, JOB_PROGRESS_EVENT, payload);
     Ok(())

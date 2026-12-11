@@ -17,6 +17,7 @@ mod instance_details;
 #[cfg(windows)]
 mod instance_memory;
 mod profile_import;
+mod update_queue;
 
 pub(crate) fn test_runtime(data_dir: &Path) -> AppRuntime {
     AppRuntime {
@@ -30,6 +31,9 @@ pub(crate) fn test_runtime(data_dir: &Path) -> AppRuntime {
         configuration_operation: Arc::new(Mutex::new(false)),
         lifecycle_operations: Arc::new(Mutex::new(HashSet::new())),
         update_cancels: Arc::new(Mutex::new(HashMap::new())),
+        update_queue: Arc::new(UpdateQueue::new(
+            crate::models::default_max_concurrent_updates(),
+        )),
     }
 }
 

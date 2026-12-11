@@ -88,7 +88,7 @@ fn prepare_instance_stop(
     message: &str,
 ) -> Result<StopPreparation, String> {
     let instance = runtime.get_instance(instance_id)?;
-    let update_running = runtime.is_update_running(instance_id)?;
+    let update_running = runtime.cancel_update(instance_id)?;
     if instance.status == ServerStatus::Stopped {
         let has_tracked_process = runtime.lock_processes()?.contains_key(instance_id);
         let persisted_process_running = instance
@@ -154,7 +154,7 @@ async fn stop_instance_task(
 ) -> Result<ServerInstance, String> {
     let instance = runtime.get_instance(&instance_id)?;
     if stop_from_status == &ServerStatus::Updating {
-        if runtime.cancel_update(&instance_id)? {
+        if runtime.is_update_running(&instance_id)? {
             emit_server_console_log(
                 &app,
                 &runtime,

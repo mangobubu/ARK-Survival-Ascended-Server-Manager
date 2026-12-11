@@ -36,7 +36,10 @@ impl AppRuntime {
         use crate::models::ServerStatus;
         if matches!(
             instance.status,
-            ServerStatus::Stopped | ServerStatus::Updating | ServerStatus::Error
+            ServerStatus::Stopped
+                | ServerStatus::Queued
+                | ServerStatus::Updating
+                | ServerStatus::Error
         ) {
             return None;
         }

@@ -36,6 +36,7 @@ impl AppRuntime {
                 | ServerStatus::Starting
                 | ServerStatus::Stopping
                 | ServerStatus::Updating
+                | ServerStatus::Queued
                 | ServerStatus::BackingUp
         ) {
             return Err(format!(

@@ -3,7 +3,7 @@ use crate::{
     app_logs::recover_stale_update_statuses,
     app_persistence::{
         migrate_manager_data_secrets, read_data, settings_config_contains_unprotected_secret,
-        settings_config_path, write_data,
+        settings_config_path, write_data, write_settings_config,
     },
     asa_server_api::InstalledApiVersions,
     models::{GlobalSettings, LogLine, ModItem, ServerInstance},
@@ -25,6 +25,7 @@ mod player_presence;
 mod runtime_tasks;
 mod server_sessions;
 mod time;
+mod update_queue;
 
 use crate::asa_server_process::TrackedServerProcess;
 use paths::resolve_app_data_dir;
@@ -32,6 +33,7 @@ pub(crate) use player_presence::InstancePlayerPresence;
 pub(crate) use runtime_tasks::UpdateOperationGuard;
 pub(crate) use server_sessions::ServerSession;
 pub use time::{current_time_text, current_timestamp_text, now_millis};
+use update_queue::UpdateQueue;
 
 #[derive(Clone)]
 pub struct AppRuntime {
@@ -45,6 +47,7 @@ pub struct AppRuntime {
     configuration_operation: Arc<Mutex<bool>>,
     lifecycle_operations: Arc<Mutex<HashSet<String>>>,
     update_cancels: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    update_queue: Arc<UpdateQueue>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -96,6 +99,7 @@ impl AppRuntime {
         {
             write_data(&data_dir, &data)?;
         }
+        let update_queue = Arc::new(UpdateQueue::new(data.settings.max_concurrent_updates));
         Ok(Self {
             data_dir: Arc::new(data_dir),
             #[cfg(windows)]
@@ -107,6 +111,7 @@ impl AppRuntime {
             configuration_operation: Arc::new(Mutex::new(false)),
             lifecycle_operations: Arc::new(Mutex::new(HashSet::new())),
             update_cancels: Arc::new(Mutex::new(HashMap::new())),
+            update_queue,
         })
     }
 
@@ -119,11 +124,10 @@ impl AppRuntime {
     }
 
     pub fn save_settings(&self, settings: GlobalSettings) -> Result<GlobalSettings, String> {
-        {
-            let mut data = self.lock()?;
-            data.settings = settings.clone();
-        }
-        self.persist()?;
+        let mut data = self.lock()?;
+        write_settings_config(&self.data_dir, &settings)?;
+        data.settings = settings.clone();
+        self.update_queue.set_limit(settings.max_concurrent_updates);
         Ok(settings)
     }
 

@@ -3,6 +3,7 @@ mod download;
 mod initialize;
 mod progress;
 mod target;
+pub(super) use initialize::initialize_steamcmd;
 
 use std::{
     fs,
@@ -69,7 +70,14 @@ pub(super) async fn install_inner(
             0,
             "正在初始化 SteamCMD，日志实时显示",
         )?;
-        initialize::initialize_steamcmd(&content_path, progress).await?;
+        initialize_steamcmd(
+            &content_path,
+            |line| {
+                let _ = progress.send(SteamCmdInstallEvent::Log { line: line.into() });
+            },
+            None,
+        )
+        .await?;
 
         if target.exists() {
             fs::remove_dir(&target).map_err(|error| format!("无法使用空目标目录：{error}"))?;

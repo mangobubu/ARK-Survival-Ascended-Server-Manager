@@ -12,6 +12,7 @@ export const defaultGlobalSettings: GlobalSettings = {
   globalToggleShortcutKey: 'A',
   hideTrayIconWhenMinimized: false,
   autoUpdateOnStart: true,
+  maxConcurrentUpdates: 1,
   autoRestartOnCrash: true,
   maxBackupRetention: 7,
   curseforgeApiKey: '',

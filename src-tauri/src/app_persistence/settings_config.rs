@@ -20,7 +20,7 @@ pub(super) fn read_settings_config(data_dir: &Path) -> Result<GlobalSettings, St
     Ok(settings)
 }
 
-pub(super) fn write_settings_config(
+pub(crate) fn write_settings_config(
     data_dir: &Path,
     settings: &GlobalSettings,
 ) -> Result<(), String> {

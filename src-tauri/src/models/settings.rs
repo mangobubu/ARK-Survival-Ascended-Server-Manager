@@ -1,5 +1,6 @@
 use super::WEB_IP_WHITELIST_CHINA_MAINLAND;
 use serde::{Deserialize, Deserializer, Serialize};
+use std::num::NonZeroU16;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -80,6 +81,8 @@ pub struct GlobalSettings {
     pub language: String,
     pub theme: String,
     pub auto_update_on_start: bool,
+    #[serde(default = "default_max_concurrent_updates")]
+    pub max_concurrent_updates: NonZeroU16,
     pub auto_restart_on_crash: bool,
     pub max_backup_retention: u32,
     #[serde(default)]
@@ -154,6 +157,10 @@ pub fn default_window_close_behavior() -> WindowCloseBehavior {
     WindowCloseBehavior::AskEveryTime
 }
 
+pub(crate) fn default_max_concurrent_updates() -> NonZeroU16 {
+    NonZeroU16::MIN
+}
+
 pub fn default_global_toggle_shortcut_key() -> String {
     "A".to_string()
 }
@@ -215,6 +222,7 @@ impl Default for GlobalSettings {
             language: "zh-CN".to_string(),
             theme: "dark".to_string(),
             auto_update_on_start: true,
+            max_concurrent_updates: default_max_concurrent_updates(),
             auto_restart_on_crash: true,
             max_backup_retention: 7,
             curseforge_api_key: String::new(),

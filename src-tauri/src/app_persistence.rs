@@ -2,7 +2,7 @@ mod settings_config;
 mod state_file;
 
 pub(crate) use settings_config::{
-    settings_config_contains_unprotected_secret, settings_config_path,
+    settings_config_contains_unprotected_secret, settings_config_path, write_settings_config,
 };
 
 use crate::{app_state::ManagerData, web_auth};

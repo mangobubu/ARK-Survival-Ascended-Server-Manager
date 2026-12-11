@@ -1,4 +1,6 @@
 mod install;
+mod worker;
+pub(crate) use worker::worker_executable;
 
 use serde::Serialize;
 use std::path::Path;

@@ -1,10 +1,11 @@
 use crate::{
-    app_state::AppRuntime,
+    app_state::{AppRuntime, UpdateOperationGuard},
     command_events::{emit_progress, emit_status},
     instance_config_commands,
     models::{InstanceConfigDraft, JobProgress, ServerInstance, ServerStatus},
     server_log_events::{emit_instance_status_logs, emit_server_console_log},
     server_version::read_installed_server_version,
+    steamcmd::worker_executable,
     steamcmd_update_runner::{UPDATE_CANCELLED_MESSAGE, run_steamcmd_update_with_retry},
 };
 use std::{
@@ -30,33 +31,63 @@ pub(crate) async fn install_or_update_instance_inner(
     progress: Channel<JobProgress>,
 ) -> Result<ServerInstance, String> {
     let (instance, operation) = runtime.begin_instance_update(&instance_id)?;
-    install_instance_files(
-        &app,
-        &runtime,
-        &instance,
-        &progress,
-        operation.cancel_token(),
-    )
-    .await
+    schedule_install(&app, &runtime, instance, operation, progress)?
+        .await
+        .map_err(|error| format!("更新任务异常结束：{error}"))?
 }
 
-async fn install_instance_files(
+pub(super) fn enqueue_install(
+    app: &AppHandle,
+    runtime: &AppRuntime,
+    id: &str,
+) -> Result<(), String> {
+    let (instance, operation) = runtime.begin_instance_update(id)?;
+    schedule_install(app, runtime, instance, operation, Channel::new(|_| Ok(())))?;
+    Ok(())
+}
+
+fn schedule_install(
+    app: &AppHandle,
+    runtime: &AppRuntime,
+    instance: ServerInstance,
+    operation: UpdateOperationGuard,
+    progress: Channel<JobProgress>,
+) -> Result<tauri::async_runtime::JoinHandle<Result<ServerInstance, String>>, String> {
+    let mut grant = operation.request_slot(&instance.install_path);
+    let immediate = grant.try_recv().ok();
+    if immediate.is_none() {
+        runtime.update_instance_status(&instance.id, ServerStatus::Queued, None)?;
+        let _ = emit_status(app, runtime, &instance.id);
+    }
+    let app = app.clone();
+    let runtime = runtime.clone();
+    Ok(tauri::async_runtime::spawn(async move {
+        let result = async {
+            let slot = match immediate {
+                Some(slot) => slot,
+                None => grant
+                    .await
+                    .map_err(|_| UPDATE_CANCELLED_MESSAGE.to_string())?,
+            };
+            let cancel = operation.cancel_token();
+            if cancel.load(Ordering::SeqCst) {
+                return Err(UPDATE_CANCELLED_MESSAGE.to_string());
+            }
+            run_install_update(&app, &runtime, &instance, &progress, cancel, slot).await
+        }
+        .await;
+        finish_install(&app, &runtime, &instance, &result)?;
+        result
+    }))
+}
+
+fn finish_install(
     app: &AppHandle,
     runtime: &AppRuntime,
     instance: &ServerInstance,
-    progress: &Channel<JobProgress>,
-    cancel: Arc<AtomicBool>,
-) -> Result<ServerInstance, String> {
-    emit_instance_status_logs(
-        app,
-        runtime,
-        &instance.name,
-        "info",
-        "开始安装/更新服务端文件",
-        None,
-    )?;
-    let result = run_install_update(app, runtime, instance, progress, cancel).await;
-    match &result {
+    result: &Result<ServerInstance, String>,
+) -> Result<(), String> {
+    match result {
         Ok(updated) => emit_instance_status_logs(
             app,
             runtime,
@@ -95,7 +126,7 @@ async fn install_instance_files(
         }
     }
     let _ = emit_status(app, runtime, &instance.id);
-    result
+    Ok(())
 }
 
 async fn run_install_update(
@@ -104,9 +135,18 @@ async fn run_install_update(
     instance: &ServerInstance,
     progress: &Channel<JobProgress>,
     cancel: Arc<AtomicBool>,
+    slot: usize,
 ) -> Result<ServerInstance, String> {
     runtime.update_instance_status(&instance.id, ServerStatus::Updating, None)?;
     emit_status(app, runtime, &instance.id)?;
+    emit_instance_status_logs(
+        app,
+        runtime,
+        &instance.name,
+        "info",
+        "开始安装/更新服务端文件",
+        None,
+    )?;
     emit_progress(
         app,
         progress,
@@ -118,9 +158,9 @@ async fn run_install_update(
     )?;
 
     let settings = runtime.settings()?;
-    let steamcmd = Path::new(&settings.steam_cmd_path).join("steamcmd.exe");
-    if !steamcmd.is_file() {
-        return Err(format!("SteamCMD 不存在：{}", steamcmd.display()));
+    let steamcmd = worker_executable(Path::new(&settings.steam_cmd_path), slot, &cancel).await?;
+    if cancel.load(Ordering::SeqCst) {
+        return Err(UPDATE_CANCELLED_MESSAGE.to_string());
     }
     let install_path = Path::new(&instance.install_path);
     std::fs::create_dir_all(install_path)

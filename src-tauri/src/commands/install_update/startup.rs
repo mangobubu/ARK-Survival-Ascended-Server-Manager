@@ -1,4 +1,4 @@
-use super::install_instance_files;
+use super::schedule_install;
 use crate::{
     app_state::{AppRuntime, UpdateOperationGuard},
     ark_config,
@@ -47,28 +47,21 @@ async fn update_instances_on_start(app: &AppHandle, runtime: &AppRuntime) -> Res
         }
     };
     for item in instances {
-        match prepare_startup_update(runtime, &item.id, official.as_deref()) {
-            Ok(Some((instance, operation))) => {
-                // 安装流程负责记录成功、失败或取消，并向所有客户端广播进度与最终状态。
-                let _ = install_instance_files(
-                    app,
-                    runtime,
-                    &instance,
-                    &Channel::new(|_| Ok(())),
-                    operation.cancel_token(),
-                )
-                .await;
-            }
-            Ok(None) => {}
-            Err(error) => {
-                let _ = emit_instance_log(
-                    app,
-                    runtime,
-                    &item.name,
-                    "warn",
-                    &format!("启动时未能检查服务端更新：{error}"),
-                );
-            }
+        let result =
+            prepare_startup_update(runtime, &item.id, official.as_deref()).and_then(|candidate| {
+                if let Some((instance, operation)) = candidate {
+                    schedule_install(app, runtime, instance, operation, Channel::new(|_| Ok(())))?;
+                }
+                Ok(())
+            });
+        if let Err(error) = result {
+            let _ = emit_instance_log(
+                app,
+                runtime,
+                &item.name,
+                "warn",
+                &format!("启动时未能检查服务端更新：{error}"),
+            );
         }
     }
     Ok(())

@@ -4,7 +4,9 @@ use crate::{
     command_events::{
         emit_instance_log, publish_instances_changed, publish_sync_event_best_effort,
     },
-    commands::{emit_instance_created_log, install_or_update_instance_inner},
+    commands::{
+        emit_instance_created_log, install_or_update_instance_inner, publish_created_instance,
+    },
     instance_query_commands,
     models::{AddInstancePayload, JobProgress},
     server_lifecycle::{
@@ -12,9 +14,9 @@ use crate::{
         stop_instance_for_runtime,
     },
     server_rcon,
-    sync_events::{ADD_INSTANCE_CREATED_EVENT, INSTANCE_DELETED_EVENT},
+    sync_events::INSTANCE_DELETED_EVENT,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use tauri::AppHandle;
 
 pub(super) fn list_instances(runtime: &AppRuntime) -> Result<Value, String> {
@@ -54,15 +56,7 @@ pub(super) fn create_instance(
     let auto_install = payload.auto_install;
     let instance = runtime.with_instance_details(runtime.create_instance(payload)?);
     emit_instance_created_log(app, runtime, &instance)?;
-    publish_sync_event_best_effort(
-        app,
-        ADD_INSTANCE_CREATED_EVENT,
-        json!({
-            "instance": instance,
-            "autoInstall": auto_install,
-        }),
-    );
-    publish_instances_changed(app);
+    publish_created_instance(app, runtime, &instance, auto_install);
     to_json(instance)
 }
 

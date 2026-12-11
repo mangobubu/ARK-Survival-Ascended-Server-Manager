@@ -268,6 +268,9 @@ export const installOrUpdateInstance = (instanceId: string, onProgress: (progres
   return invoke<ServerInstance>('install_or_update_instance', { instanceId, progress })
 }
 
+export const enqueueInstanceUpdates = (instanceIds: string[]) =>
+  invokeCommand<Array<{ instanceId: string; error: string }>>('enqueue_instance_updates', { instanceIds })
+
 export const startInstance = (instanceId: string) => invokeCommand<ServerInstance>('start_instance', { instanceId })
 
 export const deployServerApi = (instanceId: string) => invokeCommand<string>('deploy_server_api', { instanceId })

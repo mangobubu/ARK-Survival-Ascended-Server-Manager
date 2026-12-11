@@ -12,7 +12,10 @@ pub(crate) fn recover_stale_update_statuses(data: &mut ManagerData) -> bool {
     for instance in &mut data.instances {
         // 旧管理器留下的一次性跳过标记不再阻止本次按版本检查。
         changed |= std::mem::take(&mut instance.skip_auto_update_on_start_once);
-        if instance.status != ServerStatus::Updating {
+        if !matches!(
+            instance.status,
+            ServerStatus::Updating | ServerStatus::Queued
+        ) {
             continue;
         }
 

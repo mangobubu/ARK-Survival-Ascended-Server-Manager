@@ -68,7 +68,10 @@ async fn start_instance_task_with_config_state(
     }
     if matches!(
         instance.status,
-        ServerStatus::Stopping | ServerStatus::Updating | ServerStatus::BackingUp
+        ServerStatus::Stopping
+            | ServerStatus::Queued
+            | ServerStatus::Updating
+            | ServerStatus::BackingUp
     ) {
         return Err(format!(
             "{} 正在执行其他生命周期任务，当前不能启动",

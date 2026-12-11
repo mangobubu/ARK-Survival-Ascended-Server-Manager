@@ -47,8 +47,7 @@ impl AppRuntime {
         status: ServerStatus,
         last_error: Option<String>,
     ) -> Result<ServerInstance, String> {
-        let updated = {
-            let mut data = self.lock()?;
+        self.persist_change(|data| {
             let instance = data
                 .instances
                 .iter_mut()
@@ -59,10 +58,8 @@ impl AppRuntime {
             if matches!(status, ServerStatus::Stopped | ServerStatus::Error) {
                 instance.players = 0;
             }
-            instance.clone()
-        };
-        self.persist()?;
-        Ok(updated)
+            Ok(instance.clone())
+        })
     }
 
     pub fn update_instance_players(

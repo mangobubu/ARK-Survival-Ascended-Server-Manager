@@ -1,4 +1,4 @@
-use super::AppRuntime;
+use super::{AppRuntime, UpdateQueue};
 use crate::asa_server_process::TrackedServerProcess;
 use crate::models::{ServerInstance, ServerStatus};
 use crate::steamcmd_process::process_is_running;
@@ -31,9 +31,19 @@ pub(crate) struct UpdateOperationGuard {
     instance_id: String,
     update_cancels: Arc<std::sync::Mutex<HashMap<String, Arc<AtomicBool>>>>,
     cancel: Arc<AtomicBool>,
+    queue: Arc<UpdateQueue>,
 }
 
 impl UpdateOperationGuard {
+    pub(crate) fn request_slot(&self, install_path: &str) -> tokio::sync::oneshot::Receiver<usize> {
+        let key = crate::instance_runtime_config::install_path_key(install_path);
+        let receiver = self.queue.enqueue(&self.instance_id, key);
+        if self.cancel.load(Ordering::SeqCst) {
+            self.queue.cancel_waiting(&self.instance_id);
+        }
+        receiver
+    }
+
     pub(crate) fn cancel_token(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.cancel)
     }
@@ -41,6 +51,7 @@ impl UpdateOperationGuard {
 
 impl Drop for UpdateOperationGuard {
     fn drop(&mut self) {
+        self.queue.finish(&self.instance_id);
         if let Ok(mut update_cancels) = self.update_cancels.lock() {
             update_cancels.remove(&self.instance_id);
         }
@@ -138,6 +149,7 @@ impl AppRuntime {
             instance_id: instance_id.to_string(),
             update_cancels: Arc::clone(&self.update_cancels),
             cancel,
+            queue: Arc::clone(&self.update_queue),
         })
     }
 
@@ -166,6 +178,7 @@ impl AppRuntime {
             return Ok(false);
         };
         cancel.store(true, Ordering::SeqCst);
+        self.update_queue.cancel_waiting(instance_id);
         Ok(true)
     }
 

@@ -1,7 +1,11 @@
-use crate::steamcmd::SteamCmdInstallEvent;
 use crate::steamcmd_process::{OutputLines, read_output_lines};
-use std::{future::Future, io, path::Path, time::Duration};
-use tauri::ipc::Channel;
+use std::{
+    future::Future,
+    io,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 use tokio::{
     fs::File,
     io::AsyncRead,
@@ -12,24 +16,22 @@ use tokio::{
 #[cfg(all(test, windows))]
 mod tests;
 
-pub(super) async fn initialize_steamcmd(
+pub(in crate::steamcmd) async fn initialize_steamcmd(
     directory: &Path,
-    progress: &Channel<SteamCmdInstallEvent>,
+    on_line: impl Fn(&str),
+    cancel: Option<&AtomicBool>,
 ) -> Result<(), String> {
     #[cfg(windows)]
     {
         let mut command =
             crate::steamcmd_process::steamcmd_command(&directory.join("steamcmd.exe"), directory);
         command.arg("+quit");
-        run_initialization(command, directory, |line| {
-            let _ = progress.send(SteamCmdInstallEvent::Log { line: line.into() });
-        })
-        .await
+        run_initialization(command, directory, on_line, cancel).await
     }
 
     #[cfg(not(windows))]
     {
-        let _ = (directory, progress);
+        let _ = (directory, on_line, cancel);
         Err("SteamCMD 静默安装目前仅支持 Windows".to_string())
     }
 }
@@ -61,7 +63,8 @@ async fn follow_bootstrap_log<T>(
     directory: &Path,
     process_output: impl Future<Output = T>,
     on_line: &impl Fn(&str),
-) -> T {
+    cancel: Option<&AtomicBool>,
+) -> Result<T, String> {
     let path = directory.join("logs").join("bootstrap_log.txt");
     let mut file = None;
     let mut lines = OutputLines::default();
@@ -69,6 +72,9 @@ async fn follow_bootstrap_log<T>(
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     tokio::pin!(process_output);
     loop {
+        if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+            return Err(crate::steamcmd_update_runner::UPDATE_CANCELLED_MESSAGE.into());
+        }
         let finished = tokio::select! {
             result = &mut process_output => Some(result),
             _ = tick.tick() => None,
@@ -81,7 +87,7 @@ async fn follow_bootstrap_log<T>(
         }
         if let Some(result) = finished {
             lines.flush(on_line);
-            return result;
+            return Ok(result);
         }
     }
 }
@@ -90,6 +96,7 @@ async fn run_initialization(
     mut command: Command,
     directory: &Path,
     on_line: impl Fn(&str),
+    cancel: Option<&AtomicBool>,
 ) -> Result<(), String> {
     let mut child = command
         .spawn()
@@ -105,17 +112,18 @@ async fn run_initialization(
     };
     let (status, stdout, stderr) = match timeout(
         Duration::from_secs(600),
-        follow_bootstrap_log(directory, collect, &on_line),
+        follow_bootstrap_log(directory, collect, &on_line, cancel),
     )
     .await
+    .unwrap_or_else(|_| Err("SteamCMD 首次初始化超时（10 分钟）".into()))
     {
         Ok(result) => result.map_err(|error| format!("读取 SteamCMD 初始化结果失败：{error}"))?,
-        Err(_) => {
+        Err(error) => {
             if let Some(pid) = child.id() {
                 let _ = crate::steamcmd_process::kill_process_tree(pid).await;
             }
             let _ = child.kill().await;
-            return Err("SteamCMD 首次初始化超时（10 分钟）".to_string());
+            return Err(error);
         }
     };
 

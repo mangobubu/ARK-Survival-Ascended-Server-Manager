@@ -59,16 +59,35 @@ pub fn create_instance(
             ),
         );
     }
+    publish_created_instance(&app, runtime.inner(), &instance, auto_install);
+    Ok(instance)
+}
+
+pub(crate) fn publish_created_instance(
+    app: &AppHandle,
+    runtime: &AppRuntime,
+    instance: &ServerInstance,
+    auto_install: bool,
+) {
     publish_sync_event_best_effort(
-        &app,
+        app,
         ADD_INSTANCE_CREATED_EVENT,
         json!({
             "instance": instance,
             "autoInstall": auto_install,
         }),
     );
-    publish_instances_changed(&app);
-    Ok(instance)
+    publish_instances_changed(app);
+    if auto_install && let Err(error) = install_update::enqueue_install(app, runtime, &instance.id)
+    {
+        let _ = emit_instance_log(
+            app,
+            runtime,
+            &instance.name,
+            "error",
+            &format!("未能提交安装/更新：{error}"),
+        );
+    }
 }
 
 #[tauri::command]
@@ -101,6 +120,41 @@ pub async fn install_or_update_instance(
 ) -> Result<ServerInstance, String> {
     let runtime = runtime.inner().clone();
     install_or_update_instance_inner(app, runtime, instance_id, progress).await
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UpdateSubmissionError {
+    instance_id: String,
+    error: String,
+}
+
+pub(crate) fn enqueue_instance_updates_for_runtime(
+    app: &AppHandle,
+    runtime: &AppRuntime,
+    instance_ids: Vec<String>,
+) -> Vec<UpdateSubmissionError> {
+    instance_ids
+        .into_iter()
+        .filter_map(|instance_id| {
+            install_update::enqueue_install(app, runtime, &instance_id)
+                .err()
+                .map(|error| UpdateSubmissionError { instance_id, error })
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub(crate) async fn enqueue_instance_updates(
+    app: AppHandle,
+    runtime: State<'_, AppRuntime>,
+    instance_ids: Vec<String>,
+) -> Result<Vec<UpdateSubmissionError>, String> {
+    Ok(enqueue_instance_updates_for_runtime(
+        &app,
+        runtime.inner(),
+        instance_ids,
+    ))
 }
 
 #[tauri::command]

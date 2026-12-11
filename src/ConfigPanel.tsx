@@ -44,6 +44,7 @@ import { activeEventOptions, getInstanceMapDisplay, getActiveModIds, getMapSelec
 import { groupVisibleIniFields, renderIniFieldGroups } from './iniFieldControls'
 import ItemStackOverrideEditor from './itemStackOverrideEditor'
 import DirectoryReload from './DirectoryReload'
+import { statusMeta } from './appShell'
 import HostDirectoryInput from './HostDirectoryInput'
 import ServerMapSelect from './ServerMapSelect'
 import ManualModDialog from './ManualModDialog'
@@ -904,8 +905,8 @@ export default memo(function ConfigPanel({ navigation, instance, details, onDeta
         <div className="config-title-text"><span className="ark-mark">✣</span><span>实例配置编辑</span><span className="config-title-separator">/</span><strong>{instance.name}</strong><span>·</span><span>{getInstanceMapDisplay(instance, language).name}</span></div>
         <Space>
           {dirty && <Tag color="gold">有未保存修改</Tag>}
-          <Tag color={instance.status === 'running' ? 'success' : instance.status === 'error' ? 'error' : ['starting', 'stopping', 'updating', 'backingUp'].includes(instance.status) ? 'processing' : 'default'}>
-            {instance.status === 'running' ? '● 运行中' : instance.status === 'stopping' ? '● 停止中' : instance.status === 'starting' ? '● 启动中' : instance.status === 'updating' ? '● 更新中' : instance.status === 'backingUp' ? '● 备份中' : instance.status === 'error' ? '● 异常' : '● 已停止'}
+          <Tag color={statusMeta(instance.status).color}>
+            {statusMeta(instance.status).text}
           </Tag>
         </Space>
       </div>

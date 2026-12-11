@@ -49,6 +49,7 @@ import {
   importInstanceConfig,
   importInstanceConfigFile,
   installOrUpdateInstance,
+  enqueueInstanceUpdates,
   listInstances,
   openDirectoryPath,
   openInstanceDirectory,
@@ -114,7 +115,7 @@ function sameInstance(a: ServerInstance, b: ServerInstance) {
 function stopConfirmationOptions(items: ServerInstance[]) {
   if (items.length === 1) {
     const [item] = items
-    const isUpdating = item.status === 'updating'
+    const isUpdating = instanceStopAction(item.status) === 'cancelUpdate'
     return {
       title: isUpdating ? `取消 ${item.name} 的安装/更新？` : `停止 ${item.name}？`,
       content: isUpdating
@@ -190,7 +191,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
   const savingConfig = configOperation?.kind === 'save'
   const applyingConfig = configOperation?.kind === 'apply'
   const selectedLifecycleBusy = selected
-    ? ['starting', 'stopping', 'updating', 'backingUp'].includes(selected.status)
+    ? ['starting', 'stopping', 'queued', 'updating', 'backingUp'].includes(selected.status)
     : false
   const running = instances.filter((item) => item.status === 'running').length
   const totalPlayers = instances.reduce((sum, item) => sum + item.players, 0)
@@ -456,9 +457,6 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
       setSelectedId(eventPayload.instance.id)
       void refreshLogs()
       messageApi.success(`${eventPayload.instance.name} 已添加`)
-      if (eventPayload.autoInstall) {
-        void installInstance(eventPayload.instance)
-      }
     }))
 
     unlisteners.push(subscribeBackendEvent(INSTANCE_CONFIG_CHANGED_EVENT, onConfigChanged))
@@ -494,7 +492,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
       disposed = true
       unlisteners.forEach((unlisten) => unlisten())
     }
-  }, [installInstance, loadInstances, messageApi, refreshLogs, replaceInstance])
+  }, [loadInstances, messageApi, refreshLogs, replaceInstance])
 
   const deployApi = useCallback(async (item: ServerInstance) => {
     const key = `deploy-api-${item.id}`
@@ -560,7 +558,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
     if (submitted === 0) return
     if (items.length === 1) {
       const [item] = items
-      messageApi.success(item.status === 'updating' ? `${item.name} 安装/更新取消请求已发送` : `${item.name} 停止请求已发送，后台继续处理`)
+      messageApi.success(instanceStopAction(item.status) === 'cancelUpdate' ? `${item.name} 安装/更新取消请求已发送` : `${item.name} 停止请求已发送，后台继续处理`)
     } else {
       messageApi.success(`已向 ${submitted} 台服务器发送停止请求，后台继续处理`)
     }
@@ -1051,14 +1049,23 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
       { key: 'refresh', label: '刷新所选状态', icon: <ReloadOutlined /> },
     ],
     onClick: ({ key }) => {
-      if (key === 'install') void runForSelected((item) => installInstance(item))
+      if (key === 'install') {
+        void enqueueInstanceUpdates(selectedItems.map(item => item.id)).then(errors => {
+          const accepted = selectedItems.length - errors.length
+          if (accepted) messageApi.success(`已提交 ${accepted} 个安装/更新任务`)
+          for (const { instanceId, error } of errors) {
+            const name = selectedItems.find(item => item.id === instanceId)?.name ?? instanceId
+            messageApi.warning(`${name}：${error}`)
+          }
+        }).catch(error => messageApi.error(`提交安装/更新失败：${String(error)}`))
+      }
       if (key === 'backup') void runForSelected(async (item) => {
         await createBackup(item.id)
         await refreshLogs()
       }).then(() => messageApi.success('所选实例备份完成')).catch((error) => messageApi.error(`批量备份失败：${String(error)}`))
       if (key === 'refresh') void refreshSelectedStatus()
     },
-  }), [installInstance, messageApi, refreshLogs, refreshSelectedStatus, runForSelected])
+  }), [selectedItems, messageApi, refreshLogs, refreshSelectedStatus, runForSelected])
 
   const selectInstanceInTable = useCallback((id: string) => {
     selectedIdRef.current = id

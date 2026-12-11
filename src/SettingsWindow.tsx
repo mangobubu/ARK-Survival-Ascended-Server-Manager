@@ -384,9 +384,14 @@ export default function SettingsWindow({ onClose }: SettingsWindowProps = {}) {
               </div>
               <div className="settings-automation-grid">
                 <div className="settings-toggle-row">
-                  <div><strong>启动时检查更新</strong><span>管理器启动时，依次更新已启用自动更新且本机版本与官方不一致或未识别的实例</span></div>
+                  <div><strong>启动时检查更新</strong><span>管理器启动时，更新已启用自动更新且本机版本与官方不一致或未识别的实例</span></div>
                   <Form.Item name="autoUpdateOnStart" valuePropName="checked"><Switch /></Form.Item>
                 </div>
+                <Form.Item label="最大同时下载/更新任务数" name="maxConcurrentUpdates"
+                  tooltip="启动自动更新、手动更新和新建实例安装共用此上限。其余实例会排队等待。"
+                  rules={[{ required: true, type: 'integer', min: 1, max: 65535, message: '请输入 1 至 65535 的整数' }]}>
+                  <InputNumber min={1} max={65535} step={1} precision={0} />
+                </Form.Item>
                 <div className="settings-toggle-row">
                   <div><strong>崩溃后自动重启</strong><span>检测到异常退出时恢复实例</span></div>
                   <Form.Item name="autoRestartOnCrash" valuePropName="checked"><Switch /></Form.Item>

@@ -139,6 +139,11 @@ const WEB_COMMAND_POLICIES: &[WebCommandPolicy] = &[
     ),
     policy("start_instance", "启动实例", WebCommandRisk::High),
     policy(
+        "enqueue_instance_updates",
+        "批量安装或更新 ASA 服务端",
+        WebCommandRisk::High,
+    ),
+    policy(
         "deploy_server_api",
         "部署或更新 ASA Server API",
         WebCommandRisk::High,

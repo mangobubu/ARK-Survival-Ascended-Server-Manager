@@ -192,6 +192,7 @@ pub fn run() {
             instance_config_commands::check_mod_updates,
             curseforge::search_curseforge_mods,
             commands::install_or_update_instance,
+            commands::enqueue_instance_updates,
             asa_server_api::deploy_server_api,
             asa_server_api::plugins::list_api_plugin_catalog,
             asa_server_api::plugins::list_installed_api_plugins,
