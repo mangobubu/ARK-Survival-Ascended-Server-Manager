@@ -4,6 +4,7 @@ import {
   AppstoreAddOutlined,
   CloudDownloadOutlined,
   CodeOutlined,
+  CopyOutlined,
   DatabaseOutlined,
   DeleteOutlined,
   EditOutlined,
@@ -31,6 +32,7 @@ import { InstanceJobProgress, isActiveJobProgress } from './jobProgressView'
 import type { GlobalSettings, JobProgress, ServerInstance, ServerStatus } from './types'
 
 const ApiPluginManager = lazy(() => import('./ApiPluginManager'))
+const DuplicateInstanceDialog = lazy(() => import('./DuplicateInstanceDialog'))
 
 interface InstanceTableProps {
   instances: ServerInstance[]
@@ -75,6 +77,8 @@ export default memo(function InstanceTable({
 }: InstanceTableProps) {
   const hasInstances = instances.length > 0
   const [pluginInstanceId, setPluginInstanceId] = useState<string | null>(null)
+  const [duplicateSourceId, setDuplicateSourceId] = useState<string | null>(null)
+  const duplicateSource = instances.find(item => item.id === duplicateSourceId)
   const pluginInstance = instances.find(item => item.id === pluginInstanceId && item.serverApiInstalled)
   const [official, setOfficial] = useState({ version: '', unavailable: false })
   const versionRequestInFlight = useRef(false)
@@ -186,6 +190,7 @@ export default memo(function InstanceTable({
                 { key: 'folder', label: '打开目录', icon: <FolderOpenOutlined /> },
                 { key: 'rcon', label: 'RCON管理', icon: <CodeOutlined /> },
                 { key: 'edit', label: '编辑实例', icon: <EditOutlined /> },
+                { key: 'duplicate', label: '复制实例', icon: <CopyOutlined /> },
                 { key: 'delete', label: '删除实例', icon: <DeleteOutlined />, danger: true, disabled: !isInstanceInactive(item.status) },
               ],
               onClick: ({ key }) => {
@@ -196,6 +201,7 @@ export default memo(function InstanceTable({
                 if (key === 'folder') onOpenDirectory(item)
                 if (key === 'rcon') onOpenRcon(item)
                 if (key === 'edit') onSelectInstance(item.id)
+                if (key === 'duplicate') setDuplicateSourceId(item.id)
                 if (key === 'delete') onDeleteInstance(item)
               },
             }}
@@ -275,6 +281,9 @@ export default memo(function InstanceTable({
       />
       {pluginInstance && <Suspense fallback={null}>
         <ApiPluginManager key={pluginInstance.id} instance={pluginInstance} onClose={() => setPluginInstanceId(null)} />
+      </Suspense>}
+      {duplicateSource && <Suspense fallback={null}>
+        <DuplicateInstanceDialog key={duplicateSource.id} source={duplicateSource} onClose={() => setDuplicateSourceId(null)} />
       </Suspense>}
     </section>
   )

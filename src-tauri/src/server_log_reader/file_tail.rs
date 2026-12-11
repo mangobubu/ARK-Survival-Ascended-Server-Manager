@@ -474,6 +474,10 @@ mod tests {
         large
             .set_len(SERVER_LOG_INITIAL_BACKFILL_LIMIT + 1)
             .unwrap();
+        // 明确这是启动后写入的日志，避免 Windows 文件时间精度影响用例。
+        large
+            .set_modified(started_at + Duration::from_secs(1))
+            .unwrap();
         drop(large);
         assert_eq!(offset(&new_log), 0);
         std::fs::write(logs.join("ShooterGame-backup-2026.12.05.log"), message).unwrap();

@@ -12,10 +12,15 @@ pub(crate) fn ensure_install_path_available(
     instances: &[ServerInstance],
     path: &str,
     current_id: Option<&str>,
+    separate_tree: bool,
 ) -> Result<(), String> {
-    let key = install_path_key(path);
+    let target = PathBuf::from(install_path_key(path));
     if let Some(other) = instances.iter().find(|item| {
-        Some(item.id.as_str()) != current_id && install_path_key(&item.install_path) == key
+        let existing = PathBuf::from(install_path_key(&item.install_path));
+        Some(item.id.as_str()) != current_id
+            && (target == existing
+                || (separate_tree
+                    && (target.starts_with(&existing) || existing.starts_with(&target))))
     }) {
         return Err(format!("实例目录已由 {} 使用", other.name));
     }

@@ -39,7 +39,9 @@ pub(crate) async fn handle_web_invoke(
             instances::clear_startup_auto_update_skip_flags(&app, &runtime, &args)
         }
         "check_instance_port" => instances::check_instance_port(&runtime, &args),
+        "suggest_instance_ports" => support::to_json(runtime.suggest_instance_ports()?),
         "create_instance" => instances::create_instance(&app, &runtime, &args),
+        "duplicate_instance" => instances::duplicate_instance(&app, &runtime, &args),
         "read_server_directory_config" => config::read_server_directory_config(&runtime, &args),
         "list_host_directories" => config::list_host_directories(&runtime, &args),
         "list_host_network_interfaces" => {

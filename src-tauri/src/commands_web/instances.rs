@@ -4,11 +4,9 @@ use crate::{
     command_events::{
         emit_instance_log, publish_instances_changed, publish_sync_event_best_effort,
     },
-    commands::{
-        emit_instance_created_log, install_or_update_instance_inner, publish_created_instance,
-    },
+    commands::{finish_created_instance, install_or_update_instance_inner},
     instance_query_commands,
-    models::{AddInstancePayload, JobProgress},
+    models::{AddInstancePayload, DuplicateInstancePayload, JobProgress},
     server_lifecycle::{
         refresh_status_for_runtime, restart_instance_for_runtime, start_instance_for_runtime,
         stop_instance_for_runtime,
@@ -54,10 +52,32 @@ pub(super) fn create_instance(
 ) -> Result<Value, String> {
     let payload: AddInstancePayload = required_arg(args, "payload")?;
     let auto_install = payload.auto_install;
-    let instance = runtime.with_instance_details(runtime.create_instance(payload)?);
-    emit_instance_created_log(app, runtime, &instance)?;
-    publish_created_instance(app, runtime, &instance, auto_install);
-    to_json(instance)
+    let instance = runtime.create_instance(payload)?;
+    to_json(finish_created_instance(
+        app,
+        runtime,
+        instance,
+        auto_install,
+        false,
+    ))
+}
+
+pub(super) fn duplicate_instance(
+    app: &AppHandle,
+    runtime: &AppRuntime,
+    args: &Value,
+) -> Result<Value, String> {
+    let source_id: String = required_arg(args, "sourceId")?;
+    let mut payload: DuplicateInstancePayload = required_arg(args, "payload")?;
+    payload.install_path = super::config::web_install_directory(runtime, &payload.install_path)?;
+    let (instance, auto_install) = runtime.duplicate_instance(&source_id, payload)?;
+    to_json(finish_created_instance(
+        app,
+        runtime,
+        instance,
+        auto_install,
+        false,
+    ))
 }
 
 pub(super) async fn install_or_update_instance(

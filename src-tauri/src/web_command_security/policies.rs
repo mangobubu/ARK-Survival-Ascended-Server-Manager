@@ -36,6 +36,11 @@ const WEB_COMMAND_POLICIES: &[WebCommandPolicy] = &[
     ),
     policy("check_instance_port", "检查实例端口", WebCommandRisk::Read),
     policy(
+        "suggest_instance_ports",
+        "分配实例候选端口",
+        WebCommandRisk::Read,
+    ),
+    policy(
         "read_server_directory_config",
         "读取服务端目录配置",
         WebCommandRisk::Read,
@@ -178,6 +183,7 @@ const WEB_COMMAND_POLICIES: &[WebCommandPolicy] = &[
     ),
     policy("save_settings", "保存全局设置", WebCommandRisk::High),
     policy("create_instance", "创建实例", WebCommandRisk::High),
+    policy("duplicate_instance", "复制实例", WebCommandRisk::High),
     policy(
         "preview_profile_import",
         "预览旧管理器配置",

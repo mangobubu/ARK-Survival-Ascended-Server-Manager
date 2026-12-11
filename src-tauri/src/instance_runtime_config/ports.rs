@@ -1,4 +1,4 @@
-use crate::models::ServerInstance;
+use crate::models::{ServerInstance, SuggestedInstancePorts};
 use std::net::{TcpListener, UdpSocket};
 
 pub(crate) fn ensure_port_available(
@@ -28,30 +28,25 @@ pub(crate) fn validate_port_kind(port_kind: &str) -> Result<(), String> {
     }
 }
 
-fn port_for_kind(instance: &ServerInstance, port_kind: &str) -> Result<u16, String> {
-    match port_kind {
-        "gamePort" => Ok(instance.game_port),
-        "rconPort" => Ok(instance.rcon_port),
-        _ => Err(format!("未知端口类型：{port_kind}")),
-    }
-}
-
-pub(crate) fn suggest_next_instance_port(
-    instances: &[ServerInstance],
-    port_kind: &str,
-) -> Result<Option<u16>, String> {
-    let Some(last_instance) = instances.last() else {
-        return Ok(None);
+pub(crate) fn suggest_instance_ports(instances: &[ServerInstance]) -> SuggestedInstancePorts {
+    let last = instances.last();
+    let next = |previous: Option<u16>, first: u16, reserved: Option<u16>| {
+        let start = previous.map_or(u32::from(first), |port| u32::from(port) + 10);
+        (start..=u32::from(u16::MAX))
+            .step_by(10)
+            .map(|port| port as u16)
+            .find(|&port| {
+                port >= 1024
+                    && Some(port) != reserved
+                    && !instance_uses_port(instances, port)
+                    && system_port_unavailable_reason(port).is_none()
+            })
     };
-    let mut candidate = u32::from(port_for_kind(last_instance, port_kind)?) + 10;
-    while candidate <= u32::from(u16::MAX) {
-        let port = candidate as u16;
-        if !instance_uses_port(instances, port) {
-            return Ok(Some(port));
-        }
-        candidate += 10;
+    let game_port = next(last.map(|item| item.game_port), 7867, None);
+    SuggestedInstancePorts {
+        game_port,
+        rcon_port: next(last.map(|item| item.rcon_port), 32340, game_port),
     }
-    Ok(None)
 }
 
 pub(crate) fn system_port_unavailable_reason(port: u16) -> Option<String> {

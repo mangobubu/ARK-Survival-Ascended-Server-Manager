@@ -23,6 +23,7 @@ import type {
   JobProgress,
   LogClearScope,
   LogLine,
+  MapSelection,
   ModItem,
   PortCheckResult,
   RconCursor,
@@ -223,10 +224,16 @@ export const listInstances = () => invokeCommand<ServerInstance[]>('list_instanc
 
 export const getOfficialServerVersion = () => invokeCommand<string>('get_official_server_version')
 
+export const suggestInstancePorts = () =>
+  invokeCommand<Record<InstancePortKind, number | null>>('suggest_instance_ports')
+
 export const checkInstancePort = (port: number, portKind: InstancePortKind) =>
   invokeCommand<PortCheckResult>('check_instance_port', { port, portKind })
 
 export const createInstance = (payload: AddInstancePayload) => invokeCommand<ServerInstance>('create_instance', { payload })
+
+export const duplicateInstance = (sourceId: string, name: string, map: MapSelection, installPath: string) =>
+  invokeCommand<ServerInstance>('duplicate_instance', { sourceId, payload: { name, map: resolveMapSelection(map), installPath } })
 
 export const readServerDirectoryConfig = (path: string) =>
   invokeCommand<ImportedServerConfigPreview>('read_server_directory_config', { path })

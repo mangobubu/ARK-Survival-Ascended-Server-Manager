@@ -15,7 +15,7 @@ pub enum ServerStatus {
     Error,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerInstance {
     pub id: String,
@@ -76,6 +76,36 @@ pub struct AddInstancePayload {
 pub struct InstanceMapEdit {
     pub name: String,
     pub code: String,
+}
+
+impl InstanceMapEdit {
+    pub(crate) fn normalized(&self) -> Result<(&str, &str), String> {
+        let code = self.code.trim();
+        if code.is_empty()
+            || !code
+                .chars()
+                .all(|ch| ch.is_alphanumeric() || "_./-".contains(ch))
+        {
+            return Err("请输入单个地图关卡名或游戏资源路径".into());
+        }
+        let name = self.name.trim();
+        Ok((if name.is_empty() { code } else { name }, code))
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateInstancePayload {
+    pub name: String,
+    pub map: InstanceMapEdit,
+    pub install_path: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestedInstancePorts {
+    pub game_port: Option<u16>,
+    pub rcon_port: Option<u16>,
 }
 
 #[derive(Debug, Default, Deserialize)]

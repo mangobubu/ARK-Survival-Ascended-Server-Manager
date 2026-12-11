@@ -12,6 +12,7 @@ fn 高风险命令必须带服务端确认结果() {
 fn 影响实例状态和审计状态的命令归类为高风险() {
     for command in [
         "install_steamcmd",
+        "duplicate_instance",
         "save_instance_config",
         "update_instance_mods",
         "install_or_update_instance",

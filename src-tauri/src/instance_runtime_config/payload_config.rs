@@ -1,4 +1,5 @@
 use crate::{
+    ark_config_values::launch_arg_tokens,
     asa_config_metadata,
     models::{AddInstancePayload, ServerInstance},
 };
@@ -29,4 +30,58 @@ pub(crate) fn config_from_payload(
     config.insert("pve".to_string(), json!(payload.mode == "PvE"));
     config.insert("autoUpdateServer".to_string(), json!(payload.auto_install));
     Value::Object(config)
+}
+
+pub(crate) fn config_for_duplicate(
+    mut source: Value,
+    instance: &ServerInstance,
+) -> Result<Value, String> {
+    let fields = source.as_object_mut().ok_or("源实例配置格式无效")?;
+    fields.insert("sessionName".into(), json!(instance.name));
+    fields.insert("gamePort".into(), json!(instance.game_port));
+    fields.insert("rconPort".into(), json!(instance.rcon_port));
+    if let Some(args) = fields.get("customLaunchArgs").and_then(Value::as_str)
+        && let Some(filtered) = without_custom_port_args(args)
+    {
+        fields.insert("customLaunchArgs".into(), json!(filtered));
+    }
+    Ok(source)
+}
+
+// 旧实例的额外启动参数可能再次指定端口。保留其余参数的原文与引号。
+fn without_custom_port_args(args: &str) -> Option<String> {
+    let is_port = |option: &str| {
+        option.split_once('=').is_some_and(|(key, _)| {
+            key.eq_ignore_ascii_case("port") || key.eq_ignore_ascii_case("rconport")
+        })
+    };
+    let mut changed = false;
+    let mut kept = Vec::new();
+    for (raw, arg) in launch_arg_tokens(args) {
+        let port_flag = arg.strip_prefix('-').is_some_and(is_port);
+        if !port_flag && !arg.starts_with('?') {
+            kept.push(raw.to_owned());
+            continue;
+        }
+        let quoted = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"'));
+        let mut options = String::new();
+        // 旧配置可以把多个 ?选项连写在同一参数中。
+        changed |= port_flag;
+        for option in quoted.unwrap_or(raw).split('?').skip(1) {
+            if is_port(option) {
+                changed = true;
+            } else {
+                options.push('?');
+                options.push_str(option);
+            }
+        }
+        if !options.is_empty() {
+            kept.push(if quoted.is_some() {
+                format!("\"{options}\"")
+            } else {
+                options
+            });
+        }
+    }
+    changed.then(|| kept.join(" "))
 }

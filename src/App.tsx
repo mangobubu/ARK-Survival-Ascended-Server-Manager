@@ -57,6 +57,7 @@ import {
   submitInstanceConfig,
   startInstance as startInstanceCommand,
   stopConfirmedInstance,
+  suggestInstancePorts,
 } from './backendApi'
 import { isTauriRuntime } from './runtime'
 import SteamCmdSetup from './SteamCmdSetup'
@@ -74,6 +75,7 @@ import {
 import type {
   GlobalSettings,
   InstanceDetailsEdits,
+  InstanceCreatedEvent,
   JobProgress,
   LogLine,
   ModItem,
@@ -415,6 +417,16 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
     }
   }, [messageApi, refreshLogs, replaceInstance])
 
+  const onInstanceCreated = useEffectEvent(({ instance }: InstanceCreatedEvent) => {
+    replaceInstance(instance)
+    if (!dirty) {
+      selectedIdRef.current = instance.id
+      setSelectedId(instance.id)
+    }
+    void refreshLogs()
+    messageApi.success(`${instance.name} 已添加，游戏端口 ${instance.gamePort}，RCON 端口 ${instance.rconPort}`)
+  })
+
   const onConfigChanged = useEffectEvent((payload: InstanceConfigChangedEvent) => {
     if (payload.sourceClientId === configEditorId) return
     replaceInstance(payload.instance)
@@ -451,12 +463,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
     }))
 
     unlisteners.push(subscribeBackendEvent(ADD_INSTANCE_CREATED_EVENT, (eventPayload) => {
-      if (disposed) return
-      replaceInstance(eventPayload.instance)
-      selectedIdRef.current = eventPayload.instance.id
-      setSelectedId(eventPayload.instance.id)
-      void refreshLogs()
-      messageApi.success(`${eventPayload.instance.name} 已添加`)
+      if (!disposed) onInstanceCreated(eventPayload)
     }))
 
     unlisteners.push(subscribeBackendEvent(INSTANCE_CONFIG_CHANGED_EVENT, onConfigChanged))
@@ -754,12 +761,12 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
   const openAddInstanceWindow = useCallback(async () => {
     try {
       const nextIndex = instances.length + 1
-      const lastInstance = instances.at(-1)
+      const ports = await suggestInstancePorts()
       const params = new URLSearchParams({
         window: 'add-instance',
         index: String(nextIndex),
-        gamePort: String((lastInstance?.gamePort ?? 7857) + 10),
-        rconPort: String((lastInstance?.rconPort ?? 32330) + 10),
+        gamePort: String(ports.gamePort ?? ''),
+        rconPort: String(ports.rconPort ?? ''),
         serverRoot: globalSettings.serverStoragePath,
       })
 

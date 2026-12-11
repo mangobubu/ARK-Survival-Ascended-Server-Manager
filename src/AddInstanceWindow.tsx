@@ -120,12 +120,12 @@ export default function AddInstanceWindow({ initialParams, onCreated, onClose }:
   const sequence = readNumberParam(params, 'index', 10)
   const defaultName = 'ASA-' + String(sequence).padStart(2, '0')
   const serverRoot = readTextParam(params, 'serverRoot', defaultGlobalSettings.serverStoragePath).replace(/[\\/]+$/, '')
-  const initialValues = useMemo<AddInstanceFormValues>(() => ({
+  const initialValues = useMemo(() => ({
     name: defaultName,
-    map: { kind: 'official', code: 'TheIsland_WP' },
+    map: { kind: 'official' as const, code: 'TheIsland_WP' },
     mode: 'PvE',
-    gamePort: readNumberParam(params, 'gamePort', 7867),
-    rconPort: readNumberParam(params, 'rconPort', 32340),
+    gamePort: params.get('gamePort') === '' ? undefined : readNumberParam(params, 'gamePort', 7867),
+    rconPort: params.get('rconPort') === '' ? undefined : readNumberParam(params, 'rconPort', 32340),
     maxPlayers: defaultConfig.maxPlayers,
     installPath: serverRoot + '\\' + defaultName,
     clusterId: defaultConfig.clusterId,

@@ -46,18 +46,22 @@ pub(super) fn get_instance_mods(runtime: &AppRuntime, args: &Value) -> Result<Va
     )?)
 }
 
+pub(super) fn web_install_directory(runtime: &AppRuntime, raw: &str) -> Result<String, String> {
+    let target = resolve_install_directory(raw)?;
+    let root = Path::new(&runtime.settings()?.server_storage_path)
+        .canonicalize()
+        .map_err(|error| format!("无法解析服务器存储目录：{error}"))?;
+    if target == root || !path_starts_with_case_insensitive(&target, &root) {
+        return Err("Web 管理端的实例目录必须是服务器存储目录内的子目录".into());
+    }
+    Ok(path_text(&target))
+}
+
 fn config_draft(runtime: &AppRuntime, args: &Value) -> Result<InstanceConfigDraft, String> {
     let mut draft: InstanceConfigDraft = serde_json::from_value(args.clone())
         .map_err(|error| format!("实例配置参数无效：{error}"))?;
     if let Some(raw) = &draft.details.install_path {
-        let target = resolve_install_directory(raw)?;
-        let root = Path::new(&runtime.settings()?.server_storage_path)
-            .canonicalize()
-            .map_err(|error| format!("无法解析服务器存储目录：{error}"))?;
-        if target == root || !path_starts_with_case_insensitive(&target, &root) {
-            return Err("Web 管理端的实例目录必须是服务器存储目录内的子目录".into());
-        }
-        draft.details.install_path = Some(path_text(&target));
+        draft.details.install_path = Some(web_install_directory(runtime, raw)?);
     }
     Ok(draft)
 }

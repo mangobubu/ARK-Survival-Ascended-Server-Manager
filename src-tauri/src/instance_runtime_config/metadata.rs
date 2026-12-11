@@ -20,19 +20,9 @@ pub(crate) fn instance_with_config_metadata(
     let mut updated = current.clone();
 
     if let Some(map) = &details.map {
-        let code = map.code.trim();
-        if code.is_empty()
-            || !code
-                .chars()
-                .all(|ch| ch.is_alphanumeric() || "_./-".contains(ch))
-        {
-            return Err("请输入单个地图关卡名或游戏资源路径".into());
-        }
+        let (name, code) = map.normalized()?;
         updated.map_code = code.to_owned();
-        updated.map = map.name.trim().to_owned();
-        if updated.map.is_empty() {
-            updated.map = code.to_owned();
-        }
+        updated.map = name.to_owned();
     }
     if let Some(description) = &details.description {
         updated.description = description.trim().to_owned();
@@ -41,7 +31,7 @@ pub(crate) fn instance_with_config_metadata(
         let path = resolve_install_directory(raw)?;
         let target = path_text(&path);
         if install_path_key(&target) != install_path_key(&current.install_path) {
-            ensure_install_path_available(instances, &target, Some(&current.id))?;
+            ensure_install_path_available(instances, &target, Some(&current.id), false)?;
             check_asa_install_directory(&path)?;
             updated.install_path = target;
             updated.server_version.clear();

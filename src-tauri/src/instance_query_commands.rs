@@ -1,6 +1,6 @@
 use crate::{
     app_state::AppRuntime,
-    models::{PortCheckResult, ServerInstance},
+    models::{PortCheckResult, ServerInstance, SuggestedInstancePorts},
     sync_events::{INSTANCE_STATUS_EVENT, INSTANCES_CHANGED_EVENT},
     window_controls,
 };
@@ -57,6 +57,13 @@ pub fn clear_startup_auto_update_skip_flags(
     instance_ids: Vec<String>,
 ) -> Result<Vec<ServerInstance>, String> {
     clear_startup_auto_update_skip_flags_for_runtime(&app, runtime.inner(), instance_ids)
+}
+
+#[tauri::command]
+pub fn suggest_instance_ports(
+    runtime: State<'_, AppRuntime>,
+) -> Result<SuggestedInstancePorts, String> {
+    runtime.suggest_instance_ports()
 }
 
 #[tauri::command]

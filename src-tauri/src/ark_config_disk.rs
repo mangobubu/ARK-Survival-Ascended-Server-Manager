@@ -73,6 +73,7 @@ fn commit(files: Vec<StagedIni>) -> Result<IniBackups, String> {
 
 pub(crate) fn apply_files(
     dir: &Path,
+    base_dir: &Path,
     instance: &ServerInstance,
     config: &Value,
     mods: &[ModItem],
@@ -82,7 +83,7 @@ pub(crate) fn apply_files(
     let mut originals = Vec::new();
     for file in IniFile::ALL {
         let path = dir.join(file.name());
-        let existing = read_text(&path)?;
+        let existing = read_text(&base_dir.join(file.name()))?;
         let key = file.custom().1;
         let disk_doc = IniDocument::parse(file, existing.as_deref().unwrap_or_default());
         let mut retain_disk_custom = false;
@@ -177,8 +178,14 @@ pub(crate) fn apply_files(
                 }
             }
         }
-        if original != merged || existing.is_none() {
-            let backup = if existing.is_some() {
+        // 复制时以源 INI 为合并基准，覆盖检查和回滚始终针对目标文件。
+        let original = if base_dir == dir {
+            existing
+        } else {
+            read_text(&path)?
+        };
+        if original.as_deref() != Some(&merged) {
+            let backup = if original.is_some() {
                 let old = fs::read(&path)
                     .map_err(|e| format!("无法读取配置文件 {}：{e}", path.display()))?;
                 Some(stage(&path, &old)?)
@@ -189,7 +196,7 @@ pub(crate) fn apply_files(
                 replacement: stage(&path, merged.as_bytes())?,
                 path,
                 backup,
-                original: existing,
+                original,
             });
         }
     }

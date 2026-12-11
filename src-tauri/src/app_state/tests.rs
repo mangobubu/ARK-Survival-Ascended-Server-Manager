@@ -12,6 +12,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod duplicate_instance;
 mod ini_migration;
 mod instance_details;
 #[cfg(windows)]

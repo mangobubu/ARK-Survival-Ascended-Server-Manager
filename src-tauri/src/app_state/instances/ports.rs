@@ -1,13 +1,17 @@
 use crate::{
     app_state::AppRuntime,
     instance_runtime_config::{
-        instance_uses_port, suggest_next_instance_port, system_port_unavailable_reason,
+        instance_uses_port, suggest_instance_ports, system_port_unavailable_reason,
         validate_port_kind,
     },
-    models::PortCheckResult,
+    models::{PortCheckResult, SuggestedInstancePorts},
 };
 
 impl AppRuntime {
+    pub fn suggest_instance_ports(&self) -> Result<SuggestedInstancePorts, String> {
+        Ok(suggest_instance_ports(&self.lock()?.instances))
+    }
+
     pub fn check_instance_port(
         &self,
         port: u16,
@@ -26,13 +30,13 @@ impl AppRuntime {
 
         let data = self.lock()?;
         let exists = instance_uses_port(&data.instances, port);
-        let suggested_port = if exists {
-            suggest_next_instance_port(&data.instances, port_kind)?
-        } else {
-            None
-        };
-
         if exists {
+            let ports = suggest_instance_ports(&data.instances);
+            let suggested_port = if port_kind == "gamePort" {
+                ports.game_port
+            } else {
+                ports.rcon_port
+            };
             return Ok(PortCheckResult {
                 port,
                 available: false,
@@ -47,7 +51,7 @@ impl AppRuntime {
             port,
             available: reason.is_none(),
             exists,
-            suggested_port,
+            suggested_port: None,
             reason,
         })
     }

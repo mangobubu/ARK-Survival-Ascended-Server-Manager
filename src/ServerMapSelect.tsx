@@ -42,7 +42,7 @@ export default function ServerMapSelect({ value, onChange, ...fieldProps }: Serv
     >
       <Input
         readOnly={!editable}
-        placeholder="输入模组作者提供的地图代号"
+        placeholder={editable ? '输入模组作者提供的地图代号' : '请选择地图'}
         suffix={<DownOutlined aria-hidden />}
         onChange={event => {
           if (editable) onChange?.({ ...value, code: event.target.value })

@@ -11,8 +11,8 @@ use crate::{
         emit_instance_log, publish_instances_changed, publish_sync_event_best_effort,
     },
     models::{
-        AddInstancePayload, InstanceConfigDraft, InstanceDetailsEdits, JobProgress, LogLine,
-        LogSource, ModItem, ServerInstance, ServerLogKind,
+        AddInstancePayload, DuplicateInstancePayload, InstanceConfigDraft, InstanceDetailsEdits,
+        JobProgress, LogLine, LogSource, ModItem, ServerInstance, ServerLogKind,
     },
     path_security,
     server_lifecycle::{
@@ -44,26 +44,71 @@ pub fn create_instance(
     payload: AddInstancePayload,
 ) -> Result<ServerInstance, String> {
     let auto_install = payload.auto_install;
-    let instance = runtime.with_instance_details(runtime.create_instance(payload)?);
-    emit_instance_created_log(&app, runtime.inner(), &instance)?;
-    let firewall_rules = windows_firewall::ensure_instance_firewall_rules(&instance)?;
-    if !firewall_rules.is_empty() {
-        let _ = emit_instance_log(
-            &app,
-            runtime.inner(),
-            &instance.name,
-            "success",
-            &format!(
-                "Windows 防火墙规则已确认：{}",
-                windows_firewall::format_rule_summaries(&firewall_rules)
-            ),
-        );
-    }
-    publish_created_instance(&app, runtime.inner(), &instance, auto_install);
-    Ok(instance)
+    let instance = runtime.create_instance(payload)?;
+    Ok(finish_created_instance(
+        &app,
+        &runtime,
+        instance,
+        auto_install,
+        true,
+    ))
 }
 
-pub(crate) fn publish_created_instance(
+#[tauri::command]
+pub fn duplicate_instance(
+    app: AppHandle,
+    runtime: State<'_, AppRuntime>,
+    source_id: String,
+    payload: DuplicateInstancePayload,
+) -> Result<ServerInstance, String> {
+    let (instance, auto_install) = runtime.duplicate_instance(&source_id, payload)?;
+    Ok(finish_created_instance(
+        &app,
+        &runtime,
+        instance,
+        auto_install,
+        true,
+    ))
+}
+
+pub(crate) fn finish_created_instance(
+    app: &AppHandle,
+    runtime: &AppRuntime,
+    instance: ServerInstance,
+    auto_install: bool,
+    configure_firewall: bool,
+) -> ServerInstance {
+    let instance = runtime.with_instance_details(instance);
+    let _ = emit_instance_created_log(app, runtime, &instance);
+    if configure_firewall {
+        match windows_firewall::ensure_instance_firewall_rules(&instance) {
+            Ok(rules) if !rules.is_empty() => {
+                let detail = windows_firewall::format_rule_summaries(&rules);
+                let _ = emit_instance_log(
+                    app,
+                    runtime,
+                    &instance.name,
+                    "success",
+                    &format!("Windows 防火墙规则已确认：{detail}"),
+                );
+            }
+            Err(error) => {
+                let _ = emit_instance_log(
+                    app,
+                    runtime,
+                    &instance.name,
+                    "warn",
+                    &format!("实例已创建，配置 Windows 防火墙规则失败：{error}"),
+                );
+            }
+            Ok(_) => {}
+        }
+    }
+    publish_created_instance(app, runtime, &instance, auto_install);
+    instance
+}
+
+fn publish_created_instance(
     app: &AppHandle,
     runtime: &AppRuntime,
     instance: &ServerInstance,
@@ -280,7 +325,7 @@ pub fn delete_instance(
     Ok(removed)
 }
 
-pub(crate) fn emit_instance_created_log(
+fn emit_instance_created_log(
     app: &AppHandle,
     runtime: &AppRuntime,
     instance: &ServerInstance,

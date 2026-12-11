@@ -34,13 +34,23 @@ pub(crate) fn apply_with_previous(
     mods: &[ModItem],
     previous: Option<&Value>,
 ) -> Result<AppliedConfig, String> {
+    apply_from_directory(instance, config, mods, previous, &config_dir(instance))
+}
+
+pub(crate) fn apply_from_directory(
+    instance: &ServerInstance,
+    config: &Value,
+    mods: &[ModItem],
+    previous: Option<&Value>,
+    base_dir: &Path,
+) -> Result<AppliedConfig, String> {
     let config_dir = config_dir(instance);
     fs::create_dir_all(&config_dir)
         .map_err(|e| format!("无法创建 ARK 配置目录 {}：{e}", config_dir.display()))?;
     let game_user_settings_path = config_dir.join("GameUserSettings.ini");
     let game_ini_path = config_dir.join("Game.ini");
     let engine_ini_path = config_dir.join("Engine.ini");
-    let (saved, backups) = apply_files(&config_dir, instance, config, mods, previous)?;
+    let (saved, backups) = apply_files(&config_dir, base_dir, instance, config, mods, previous)?;
 
     Ok(AppliedConfig {
         config: saved,
