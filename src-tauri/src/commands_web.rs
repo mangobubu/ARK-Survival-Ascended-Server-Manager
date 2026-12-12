@@ -35,6 +35,13 @@ pub(crate) async fn handle_web_invoke(
         "get_official_server_version" => {
             support::to_json(crate::server_version::official::get_official_server_version().await?)
         }
+        "get_steam_build_status" => support::to_json(
+            crate::server_version::steam::build_report(
+                &runtime,
+                support::optional_arg(&args, "refresh")?.unwrap_or(false),
+            )
+            .await?,
+        ),
         "clear_startup_auto_update_skip_flags" => {
             instances::clear_startup_auto_update_skip_flags(&app, &runtime, &args)
         }

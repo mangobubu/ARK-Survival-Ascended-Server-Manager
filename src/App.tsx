@@ -376,7 +376,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
         }))
       })
       replaceInstance(updated)
-      messageApi.success(`${item.name} 安装/更新完成`)
+      messageApi.success(`${item.name} 服务端文件校验完成，构建信息见实例日志`)
       await refreshLogs()
     } catch (error) {
       const errorText = String(error)
@@ -1119,6 +1119,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
           <Splitter.Panel className="left-column" defaultSize="75%" min="40%">
             <InstanceTable
               instances={instances}
+              steamCmdPath={globalSettings.steamCmdPath}
               language={globalSettings.language}
               selectedId={selectedId}
               selectedRows={selectedRows}

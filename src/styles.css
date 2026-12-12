@@ -372,7 +372,13 @@ button, input, textarea { font: inherit; }
   font-size: 15px;
 }
 
-.instance-list-card { display: flex; flex-direction: column; }
+.instance-list-card {
+  --instance-header-bg: #06121e;
+  --instance-header-active: #0c2a40;
+  --instance-header-border: #15364d;
+  display: flex;
+  flex-direction: column;
+}
 .instance-list-card .ant-table { background: transparent; }
 .instance-list-card .ant-table-wrapper { min-height: 0; overflow: auto; padding: 0 8px 8px; }
 .instance-list-card .ant-table-cell { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -383,7 +389,16 @@ button, input, textarea { font: inherit; }
   align-items: center;
   justify-content: center;
 }
-.instance-list-card .ant-table-thead > tr > th { height: 36px; padding-block: 6px; color: #8ca0b2; font-size: 12px; font-weight: 500; }
+/* 吸顶表头由独立容器绘制，切换主题时与普通表头同步变色。 */
+.instance-list-card .ant-table-wrapper .ant-table-sticky-holder,
+.instance-list-card .ant-table-wrapper .ant-table-thead > tr > th.ant-table-cell {
+  background-color: var(--instance-header-bg);
+  border-bottom-color: var(--instance-header-border);
+}
+.instance-list-card .ant-table-wrapper .ant-table-thead > tr > th.ant-table-cell:is(.ant-table-column-sort, .ant-table-column-has-sorters:hover) {
+  background-color: var(--instance-header-active);
+}
+.instance-list-card .ant-table-thead > tr > th { height: 36px; padding-block: 6px; color: #a4bacc; font-size: 12px; font-weight: 500; }
 .instance-list-card .ant-table-tbody > tr > td { height: 49px; padding-block: 7px; color: #c7d5e1; font-size: 12px; cursor: pointer; }
 .instance-list-card .ant-table-tbody > tr.selected-instance-row > td { background: rgba(0, 126, 215, .105) !important; box-shadow: inset 0 1px rgba(13, 137, 220, .1), inset 0 -1px rgba(13, 137, 220, .1); }
 .instance-list-card .ant-table-tbody > tr[data-status="running"] > .ant-table-cell {
@@ -404,8 +419,13 @@ button, input, textarea { font: inherit; }
 .map-name { display: flex; align-items: center; gap: 8px; }
 .map-name b { color: #00aaff; font-size: 17px; }
 .mono-text { color: #a8b9c6; font-variant-numeric: tabular-nums; }
-.official-server-version { color: #51c6ff; font-weight: 600; }
-.instance-api-version { overflow: hidden; text-overflow: ellipsis; font-size: 11px; line-height: 1.4; }
+.instance-version > div, .instance-version-meta > span { overflow: hidden; text-overflow: ellipsis; }
+.instance-version-meta { display: flex; align-items: center; gap: 8px; font-size: 11px; line-height: 1.4; }
+.instance-version-meta [data-build-state] { flex-shrink: 0; }
+.instance-version-meta [data-build-state="current"] { color: #4dd49c; }
+.instance-version-meta [data-build-state="updateAvailable"],
+.instance-version-meta [data-build-state="unverified"] { color: #ffc261; font-weight: 600; }
+.version-detail { font-variant-numeric: tabular-nums; }
 .player-cell { width: 100%; }
 .player-cell .ant-progress { display: block; width: 82%; line-height: 1; }
 .player-cell .ant-progress-inner { height: 4px !important; }
@@ -2200,6 +2220,12 @@ html.theme-light .settings-card .ant-input-number {
   background: #fff !important;
 }
 
+html.theme-light .instance-list-card {
+  --instance-header-bg: #eef5fb;
+  --instance-header-active: #deedf9;
+  --instance-header-border: #d6e3ee;
+}
+
 html.theme-light .instance-list-card .ant-table-thead > tr > th,
 html.theme-light .instance-list-card .ant-table-tbody > tr > td {
   color: #25384a;
@@ -2288,7 +2314,9 @@ html.theme-light .empty-log {
   color: #5d7082;
 }
 
-html.theme-light .official-server-version,
+html.theme-light .instance-version-meta [data-build-state="current"] { color: #08734c; }
+html.theme-light .instance-version-meta [data-build-state="updateAvailable"],
+html.theme-light .instance-version-meta [data-build-state="unverified"] { color: #995000; }
 html.theme-light .instance-job-progress__phase { color: #0a6fa8; }
 
 html.theme-light .themed-scrollbar {

@@ -178,6 +178,7 @@ pub fn run() {
             settings_commands::unban_web_security_ip,
             instance_query_commands::list_instances,
             server_version::official::get_official_server_version,
+            server_version::steam::get_steam_build_status,
             instance_query_commands::clear_startup_auto_update_skip_flags,
             instance_query_commands::check_instance_port,
             instance_query_commands::suggest_instance_ports,

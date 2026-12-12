@@ -31,6 +31,7 @@ import type {
   ServerConfig,
   ServerInstance,
   SteamCmdCheck,
+  SteamBuildReport,
   SteamCmdInstallEvent,
   SteamCmdInstallResult,
   WebAcmeCertificateStatus,
@@ -223,6 +224,9 @@ export const installSteamCmd = (parentPath: string, onEvent: (event: SteamCmdIns
 export const listInstances = () => invokeCommand<ServerInstance[]>('list_instances')
 
 export const getOfficialServerVersion = () => invokeCommand<string>('get_official_server_version')
+
+export const getSteamBuildStatus = (refresh = false) =>
+  invokeCommand<SteamBuildReport>('get_steam_build_status', { refresh })
 
 export const suggestInstancePorts = () =>
   invokeCommand<Record<InstancePortKind, number | null>>('suggest_instance_ports')

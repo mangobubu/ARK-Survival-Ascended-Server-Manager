@@ -384,7 +384,7 @@ export default function SettingsWindow({ onClose }: SettingsWindowProps = {}) {
               </div>
               <div className="settings-automation-grid">
                 <div className="settings-toggle-row">
-                  <div><strong>启动时检查更新</strong><span>管理器启动时，更新已启用自动更新且本机版本与官方不一致或未识别的实例</span></div>
+                  <div><strong>启动时检查更新</strong><span>按 Steam 公开构建检查已启用自动更新的实例。构建一致时跳过校验，缺少服务端程序时自动安装。</span></div>
                   <Form.Item name="autoUpdateOnStart" valuePropName="checked"><Switch /></Form.Item>
                 </div>
                 <Form.Item label="最大同时下载/更新任务数" name="maxConcurrentUpdates"

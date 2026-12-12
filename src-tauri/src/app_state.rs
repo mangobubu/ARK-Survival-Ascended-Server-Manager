@@ -119,6 +119,10 @@ impl AppRuntime {
         Ok(self.lock()?.settings.clone())
     }
 
+    pub(crate) fn try_steam_query(&self) -> Option<update_queue::SteamQueryGuard<'_>> {
+        self.update_queue.try_query()
+    }
+
     pub fn data_dir(&self) -> PathBuf {
         self.data_dir.as_ref().clone()
     }

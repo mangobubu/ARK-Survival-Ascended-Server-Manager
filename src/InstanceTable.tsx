@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, type Key, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, memo, Suspense, type Key, useMemo, useState } from 'react'
 import {
   ApiOutlined,
   AppstoreAddOutlined,
@@ -21,11 +21,10 @@ import type { ColumnsType } from 'antd/es/table'
 import {
   instanceStopAction,
   isInstanceInactive,
-  formatServerVersion,
   serverApiAction,
   statusMeta,
 } from './appShell'
-import { getOfficialServerVersion } from './backendApi'
+import { ServerVersionCell, useServerVersions } from './ServerVersionCell'
 import { getInstanceMapDisplay } from './data'
 import { formatBytes } from './formatBytes'
 import { InstanceJobProgress, isActiveJobProgress } from './jobProgressView'
@@ -36,6 +35,7 @@ const DuplicateInstanceDialog = lazy(() => import('./DuplicateInstanceDialog'))
 
 interface InstanceTableProps {
   instances: ServerInstance[]
+  steamCmdPath: string
   language: GlobalSettings['language']
   selectedId: string
   selectedRows: Key[]
@@ -57,6 +57,7 @@ interface InstanceTableProps {
 
 export default memo(function InstanceTable({
   instances,
+  steamCmdPath,
   language,
   selectedId,
   selectedRows,
@@ -75,37 +76,11 @@ export default memo(function InstanceTable({
   onOpenRcon,
   onDeleteInstance,
 }: InstanceTableProps) {
-  const hasInstances = instances.length > 0
   const [pluginInstanceId, setPluginInstanceId] = useState<string | null>(null)
   const [duplicateSourceId, setDuplicateSourceId] = useState<string | null>(null)
   const duplicateSource = instances.find(item => item.id === duplicateSourceId)
   const pluginInstance = instances.find(item => item.id === pluginInstanceId && item.serverApiInstalled)
-  const [official, setOfficial] = useState({ version: '', unavailable: false })
-  const versionRequestInFlight = useRef(false)
-  const refreshOfficialVersion = useCallback(async () => {
-    if (versionRequestInFlight.current || !hasInstances) return
-    versionRequestInFlight.current = true
-    try {
-      const version = await getOfficialServerVersion()
-      setOfficial({ version, unavailable: false })
-    } catch {
-      setOfficial((last) => ({ ...last, unavailable: true }))
-    } finally {
-      versionRequestInFlight.current = false
-    }
-  }, [hasInstances])
-
-  useEffect(() => {
-    if (!hasInstances) return
-    void refreshOfficialVersion()
-    const timer = window.setInterval(refreshOfficialVersion, 60_000)
-    return () => window.clearInterval(timer)
-  }, [hasInstances, refreshOfficialVersion])
-
-  const officialLabel = official.version
-    ? official.version + (official.unavailable ? '（缓存）' : '')
-    : (official.unavailable ? '暂不可用' : '查询中')
-  const highlightOfficialVersion = Boolean(official.version) && !official.unavailable
+  const { officialLabel, builds, refreshVersions } = useServerVersions(instances, steamCmdPath)
   const nameCollator = useMemo(() => new Intl.Collator(language, { numeric: true, sensitivity: 'base' }), [language])
 
   const columns: ColumnsType<ServerInstance> = useMemo(() => [
@@ -134,23 +109,10 @@ export default memo(function InstanceTable({
       },
     },
     {
-      title: '服务端版本（本机 / 官方）',
+      title: '服务端版本（本机 / 官服）',
       dataIndex: 'serverVersion',
-      width: 158,
-      render: (_, item) => {
-        const installed = formatServerVersion(item.serverVersion, item.versionState)
-        const apiVersion = item.serverApiVersion ? formatServerVersion(item.serverApiVersion) : '版本未识别'
-        return (
-          <div className="mono-text">
-            <div title={`本机：${installed} / 官方：${officialLabel}`}>
-              {installed} / <span className={highlightOfficialVersion ? 'official-server-version' : undefined}>{officialLabel}</span>
-            </div>
-            {item.serverApiInstalled && (
-              <div className="instance-api-version" title={`ASA Server API ${apiVersion}`}>API {apiVersion}</div>
-            )}
-          </div>
-        )
-      },
+      width: 172,
+      render: (_, item) => <ServerVersionCell item={item} officialLabel={officialLabel} builds={builds} />,
     },
     {
       title: '游戏端口',
@@ -213,7 +175,7 @@ export default memo(function InstanceTable({
       ),
     },
   ], [
-    highlightOfficialVersion,
+    builds,
     language,
     nameCollator,
     officialLabel,
@@ -246,7 +208,7 @@ export default memo(function InstanceTable({
             <Button size="small" icon={<AppstoreAddOutlined />}>批量操作</Button>
           </Dropdown>
           <Button size="small" icon={<ReloadOutlined />} onClick={() => {
-            void refreshOfficialVersion()
+            refreshVersions()
             onRefreshStatus()
           }}>刷新列表</Button>
         </Space>

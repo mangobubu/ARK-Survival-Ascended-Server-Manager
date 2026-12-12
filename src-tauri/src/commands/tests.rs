@@ -54,6 +54,12 @@ fn parses_manifest_download_progress() {
     assert_eq!(parsed.phase, "downloading");
     assert_eq!(parsed.downloaded_bytes, 1_678_229_152);
     assert_eq!(parsed.total_bytes, Some(8_248_424_336));
+    let downloaded = manifest.replace("1678229152", "8248424336");
+    let finished = downloaded.replace("4081357112", "13202439198");
+    assert!(parse_manifest_progress(&finished).is_none());
+    let committing = parse_manifest_progress(&downloaded).expect("待写入文件仍有进度");
+    assert_eq!(committing.phase, "committing");
+    assert_eq!(committing.downloaded_bytes, 4_081_357_112);
 }
 
 #[test]

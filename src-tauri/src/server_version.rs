@@ -1,9 +1,11 @@
 #[cfg(windows)]
 mod executable;
 mod files;
+mod key_values;
 mod manifest;
 pub(crate) mod official;
 mod parser;
+pub(crate) mod steam;
 mod types;
 
 pub(crate) use files::{

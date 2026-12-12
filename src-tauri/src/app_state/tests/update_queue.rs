@@ -3,6 +3,27 @@ use std::num::NonZeroU16;
 use tokio::sync::oneshot::error::TryRecvError;
 
 #[test]
+fn 查询公开构建独占主客户端且退出时唤醒队列() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(temp.path());
+    let query = runtime.try_steam_query().unwrap();
+    assert!(runtime.try_steam_query().is_none());
+    let first = runtime.begin_update("a").unwrap();
+    let mut a = first.request_slot("A");
+    assert_eq!(a.try_recv(), Err(TryRecvError::Empty));
+    runtime.update_queue.set_limit(NonZeroU16::new(2).unwrap());
+    assert_eq!(a.try_recv(), Ok(1));
+    let second = runtime.begin_update("b").unwrap();
+    let mut b = second.request_slot("B");
+    assert_eq!(b.try_recv(), Err(TryRecvError::Empty));
+    drop(query);
+    assert_eq!(b.try_recv(), Ok(0));
+    assert!(runtime.try_steam_query().is_none());
+    drop(second);
+    assert!(runtime.try_steam_query().is_some());
+}
+
+#[test]
 fn 自动和手动任务共享名额且调低上限不打断在途任务() {
     let temp = tempfile::tempdir().unwrap();
     let runtime = test_runtime(temp.path());

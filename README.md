@@ -31,7 +31,8 @@
 - **状态持久化**：全局设置、实例列表、配置、MOD 和日志统一写入应用数据目录。
 - **实例管理**：创建实例、校验端口、维护状态、安装路径、RCON 端口和运行信息。
 - **配置渲染**：根据界面配置生成 `GameUserSettings.ini`、`Game.ini` 和 ASA 启动参数。
-- **服务端安装/更新**：通过 SteamCMD 匿名登录执行 ASA Dedicated Server `2430930` 的 `app_update validate`。
+- **服务端安装/更新**通过 SteamCMD 匿名登录查询 ASA Dedicated Server `2430930` 的 `public` 分支。实例列表展示本机和官服版本，悬停可查看本机与 Steam 的 BuildID。各实例共用 5 分钟的公开构建缓存，点击「刷新列表」可立即重新查询。
+- **启动时检查更新**仅处理已启用自动更新且已停止或处于错误状态的实例。缺少服务端程序时自动安装。查到 Steam 公开构建后，BuildID 相同的实例跳过校验，构建不同或安装清单无法确认的实例进入更新队列。查询失败时跳过已安装实例。手动「安装/更新」和批量更新仍执行 `app_update 2430930 validate`，可用于修复损坏的文件。
 - 实例的 **更多** 菜单会根据 Win64 目录显示 **部署 ASA Server API** 或 **更新 ASA Server API**。已停止、或启动失败且进程已退出的实例均可操作。手动安装的 API 也会被识别。实例列表会在游戏版本下方显示本机已安装的 API 版本，检测到 API 文件但无法确认版本时显示「API 版本未识别」。启动时使用 `AsaApiLoader.exe`，安装了官方 `version.dll` 加载器时则由游戏进程加载。更新保留现有 API 和插件的 `config.json`，按版本复用 `cache/asa-server-api` 中的下载包。[ASA Server API 官方资源](https://ark-server-api.com/resources/asa-server-api.31/)
 - **进程控制**：启动 ASA 服务端可执行文件，捕获 stdout/stderr，停止时优先通过 RCON 保存世界。
 - **日志与状态事件**：玩家加入或退出时，管理器在「应用日志」和对应实例的「服务端窗口日志」各显示一条中文提示。右侧「游戏日志文件」可查看 ASA 写入文件的原文。Rust 后台推送 `asa:log-line` 和 `asa:instance-status` 事件，主窗口实时刷新。

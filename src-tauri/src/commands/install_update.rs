@@ -4,11 +4,15 @@ use crate::{
     instance_config_commands,
     models::{InstanceConfigDraft, JobProgress, ServerInstance, ServerStatus},
     server_log_events::{emit_instance_status_logs, emit_server_console_log},
-    server_version::read_installed_server_version,
+    server_version::{
+        read_installed_server_version,
+        steam::{installed_build_id, invalidate_outdated_build},
+    },
     steamcmd::{sync_update_manifests, worker_executable},
     steamcmd_update_runner::{UPDATE_CANCELLED_MESSAGE, run_steamcmd_update_with_retry},
 };
 use std::{
+    num::NonZeroU32,
     path::Path,
     sync::{
         Arc,
@@ -62,6 +66,7 @@ fn schedule_install(
     let app = app.clone();
     let runtime = runtime.clone();
     Ok(tauri::async_runtime::spawn(async move {
+        let mut previous_build = None;
         let result = async {
             let slot = match immediate {
                 Some(slot) => slot,
@@ -73,36 +78,51 @@ fn schedule_install(
             if cancel.load(Ordering::SeqCst) {
                 return Err(UPDATE_CANCELLED_MESSAGE.to_string());
             }
+            previous_build = installed_build_id(Path::new(&instance.install_path));
             run_install_update(&app, &runtime, &instance, &progress, cancel, slot).await
         }
         .await;
-        finish_install(&app, &runtime, &instance, &result)?;
+        finish_install(&app, &runtime, &instance, previous_build, &result)?;
         result
     }))
+}
+
+fn build_summary(previous: Option<NonZeroU32>, installed: Option<NonZeroU32>) -> String {
+    match (previous, installed) {
+        (Some(old), Some(new)) if old == new => {
+            format!("服务端校验完成，Steam BuildID 未变（{new}）")
+        }
+        (Some(old), Some(new)) => format!("服务端更新完成，Steam BuildID {old} → {new}"),
+        (None, Some(new)) => format!("{UPDATE_COMPLETED_MESSAGE}，Steam BuildID {new}"),
+        (_, None) => format!("{UPDATE_COMPLETED_MESSAGE}，未能确认本机 Steam BuildID"),
+    }
 }
 
 fn finish_install(
     app: &AppHandle,
     runtime: &AppRuntime,
     instance: &ServerInstance,
+    previous_build: Option<NonZeroU32>,
     result: &Result<ServerInstance, String>,
 ) -> Result<(), String> {
     match result {
-        Ok(updated) => emit_instance_status_logs(
-            app,
-            runtime,
-            &updated.name,
-            "success",
-            UPDATE_COMPLETED_MESSAGE,
-            Some(&format!(
-                "本机服务端版本：{}",
-                if updated.server_version.is_empty() {
-                    "未识别"
-                } else {
-                    &updated.server_version
-                }
-            )),
-        )?,
+        Ok(updated) => {
+            let installed = installed_build_id(Path::new(&updated.install_path));
+            invalidate_outdated_build(installed);
+            let version = if updated.server_version.is_empty() {
+                "未识别"
+            } else {
+                &updated.server_version
+            };
+            emit_instance_status_logs(
+                app,
+                runtime,
+                &updated.name,
+                "success",
+                &build_summary(previous_build, installed),
+                Some(&format!("本机服务端版本：{version}")),
+            )?;
+        }
         Err(error) => {
             let (status, level, summary, detail) = if error == UPDATE_CANCELLED_MESSAGE {
                 (

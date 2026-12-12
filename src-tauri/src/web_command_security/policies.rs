@@ -31,7 +31,12 @@ const WEB_COMMAND_POLICIES: &[WebCommandPolicy] = &[
     policy("list_instances", "读取实例列表", WebCommandRisk::Read),
     policy(
         "get_official_server_version",
-        "读取 ASA 官方服务端版本",
+        "读取 ASA 官服版本",
+        WebCommandRisk::Read,
+    ),
+    policy(
+        "get_steam_build_status",
+        "查询 ASA 服务端 Steam 公开构建",
         WebCommandRisk::Read,
     ),
     policy("check_instance_port", "检查实例端口", WebCommandRisk::Read),

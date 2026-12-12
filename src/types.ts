@@ -144,6 +144,16 @@ export interface ServerInstance {
   skipAutoUpdateOnStartOnce?: boolean
 }
 
+export interface SteamBuildReport {
+  publicBuildId: number | null
+  error: string | null
+  instances: Record<string, {
+    installPath: string
+    buildId: number | null
+    state: 'notInstalled' | 'unverified' | 'unavailable' | 'current' | 'updateAvailable'
+  }>
+}
+
 export interface AddInstancePayload {
   id?: string
   name: string
