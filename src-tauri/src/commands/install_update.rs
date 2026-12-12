@@ -196,7 +196,7 @@ async fn run_install_update(
     }
     std::fs::create_dir_all(install_path)
         .map_err(|error| format!("无法创建实例目录 {}：{error}", install_path.display()))?;
-    let detail = run_steamcmd_update_with_retry(
+    let result = run_steamcmd_update_with_retry(
         app,
         runtime,
         &steamcmd,
@@ -205,7 +205,10 @@ async fn run_install_update(
         instance,
         Arc::clone(&cancel),
     )
-    .await?;
+    .await;
+    // 安装中断也可能已替换部分文件，下一次展示须重新校验。
+    runtime.invalidate_server_version(install_path);
+    let detail = result?;
     if cancel.load(Ordering::SeqCst) {
         return Err(UPDATE_CANCELLED_MESSAGE.to_string());
     }

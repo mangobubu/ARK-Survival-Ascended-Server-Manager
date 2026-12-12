@@ -30,13 +30,23 @@ function appendLines(current: LogLine[], incoming: LogLine[]) {
   return [...current, ...added].sort((a, b) => a.id - b.id).slice(-LOG_LIMIT)
 }
 
+// 定时器被后台节流、历史查询长时间未结束时也限制暂存量。按 ID 保留最新行，
+// 允许乱序和重复投递，避免简单截取末尾时把较新的日志挤掉。
+function bufferLine(buffer: LogLine[], line: LogLine) {
+  buffer.push(line)
+  if (buffer.length >= LOG_LIMIT * 2) {
+    const latest = appendLines([], buffer)
+    buffer.splice(0, buffer.length, ...latest)
+  }
+}
+
 export interface ClusterLogHandle {
   refresh: () => Promise<void>
 }
 
 interface Props {
   ref: Ref<ClusterLogHandle>
-  instances: ServerInstance[]
+  instances: Pick<ServerInstance, 'id' | 'name'>[]
   onProgressLogs: (lines: LogLine[]) => void
 }
 
@@ -46,11 +56,14 @@ export const ClusterLogCard = memo(function ClusterLogCard({ ref, instances, onP
   const [activeLogTab, setActiveLogTab] = useState(APPLICATION_LOG_TAB_KEY)
   const [messageApi, contextHolder] = message.useMessage()
   const queued = useRef<LogLine[]>([])
+  // 只用后端确认过的快照作游标，实时事件可能乱序或缺失。
+  const confirmed = useRef<LogLine[]>([])
   const receivedDuringRead = useRef<LogLine[] | null>(null)
 
   const removeLogs = useCallback((scope?: LogClearScope) => {
     // 在清除前发出的历史请求不能把已删除的日志放回界面。
     receivedDuringRead.current = null
+    confirmed.current = []
     const keep = (line: LogLine) => !!scope && !matchesLogClearScope(line, scope)
     queued.current = queued.current.filter(keep)
     setLogs(current => current.filter(keep))
@@ -60,13 +73,15 @@ export const ClusterLogCard = memo(function ClusterLogCard({ ref, instances, onP
     const received: LogLine[] = []
     receivedDuringRead.current = received
     try {
-      const history = await queryLogs(LOG_LIMIT)
+      const result = await queryLogs(LOG_LIMIT, confirmed.current)
       if (receivedDuringRead.current !== received) return
+      const history = Array.isArray(result) ? result : appendLines(confirmed.current, result.append)
+      confirmed.current = history
       const next = appendLines(history, received)
       // 后端日志是追加记录，ID 唯一；相同快照可以复用现有行。
       setLogs(current => current.length === next.length && current.every((line, i) => line.id === next[i].id)
         ? current : next)
-      onProgressLogs(history)
+      onProgressLogs(Array.isArray(result) ? history : result.append)
     } finally {
       if (receivedDuringRead.current === received) receivedDuringRead.current = null
     }
@@ -83,8 +98,8 @@ export const ClusterLogCard = memo(function ClusterLogCard({ ref, instances, onP
       onProgressLogs(batch)
     }
     const unsubscribeLine = subscribeBackendEvent(LOG_LINE_EVENT, line => {
-      queued.current.push(line)
-      receivedDuringRead.current?.push(line)
+      bufferLine(queued.current, line)
+      if (receivedDuringRead.current) bufferLine(receivedDuringRead.current, line)
       if (timer === undefined) timer = window.setTimeout(flush, 40)
     })
     const unsubscribeClear = subscribeBackendEvent(LOGS_CLEARED_EVENT, removeLogs)
@@ -192,6 +207,7 @@ export const ClusterLogCard = memo(function ClusterLogCard({ ref, instances, onP
       </div>
       <Tabs
         className="log-tabs"
+        destroyOnHidden={autoScrollLogs}
         activeKey={activeLogTab}
         onChange={setActiveLogTab}
         items={logTabItems}
@@ -199,4 +215,6 @@ export const ClusterLogCard = memo(function ClusterLogCard({ ref, instances, onP
       />
     </section>
   )
-})
+}, (a, b) => a.ref === b.ref && a.onProgressLogs === b.onProgressLogs
+  && a.instances.length === b.instances.length
+  && a.instances.every((item, i) => item.id === b.instances[i].id && item.name === b.instances[i].name))

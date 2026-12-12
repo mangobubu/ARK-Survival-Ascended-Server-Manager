@@ -47,7 +47,11 @@ impl AppRuntime {
     }
 
     pub(crate) fn server_session(&self, id: &str) -> Result<Option<ServerSession>, String> {
-        Ok(self.lock()?.server_sessions.get(id).cloned())
+        Ok(self
+            .read_state()?
+            .server_sessions
+            .get(id)
+            .map(|s| s.as_ref().clone()))
     }
 
     pub(crate) fn save_server_session(
@@ -66,7 +70,8 @@ impl AppRuntime {
             instance.pid = pid;
             instance.status = status;
             instance.last_error = None;
-            data.server_sessions.insert(id.to_string(), session.clone());
+            data.server_sessions
+                .insert(id.to_string(), session.clone().into());
             Ok(())
         })
     }

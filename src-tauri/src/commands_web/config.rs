@@ -72,7 +72,7 @@ pub(super) fn save_instance_config(
     args: &Value,
 ) -> Result<Value, String> {
     let instance_id: String = required_arg(args, "instanceId")?;
-    to_json(runtime.with_instance_details(
+    to_json(
         instance_config_commands::save_config_with_operation_for_runtime(
             app,
             runtime,
@@ -80,7 +80,7 @@ pub(super) fn save_instance_config(
             config_draft(runtime, args)?,
             optional_arg(args, "sourceClientId")?,
         )?,
-    ))
+    )
 }
 
 pub(super) async fn apply_instance_config(

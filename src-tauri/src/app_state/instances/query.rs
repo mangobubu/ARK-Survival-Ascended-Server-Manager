@@ -9,10 +9,15 @@ impl AppRuntime {
         self.data_dir.join("cache/asa-server-api")
     }
 
+    pub(crate) fn invalidate_server_version(&self, install_path: &Path) {
+        self.server_versions.invalidate_directory(install_path);
+        self.api_versions.invalidate_directory(install_path);
+    }
+
     pub(crate) fn with_instance_details(&self, instance: ServerInstance) -> ServerInstance {
         let server = asa_server_executable(Path::new(&instance.install_path));
         let api = ApiInstallation::detect(&server);
-        let mut instance = with_current_server_version(instance);
+        let mut instance = with_current_server_version(instance, &self.server_versions);
         if let Err(error) = self.check_recovery(&instance.id) {
             instance.status = crate::models::ServerStatus::Error;
             instance.last_error = Some(error);
@@ -32,7 +37,11 @@ impl AppRuntime {
     }
 
     #[cfg(windows)]
-    fn instance_memory_usage_bytes(&self, instance: &ServerInstance, server: &Path) -> Option<u64> {
+    pub(crate) fn instance_memory_usage_bytes(
+        &self,
+        instance: &ServerInstance,
+        server: &Path,
+    ) -> Option<u64> {
         use crate::models::ServerStatus;
         if matches!(
             instance.status,
@@ -54,11 +63,11 @@ impl AppRuntime {
     }
 
     pub fn list_instances(&self) -> Result<Vec<ServerInstance>, String> {
-        Ok(self.lock()?.instances.clone())
+        Ok(self.read_state()?.instances.clone())
     }
 
     pub fn get_instance(&self, instance_id: &str) -> Result<ServerInstance, String> {
-        self.lock()?
+        self.read_state()?
             .instances
             .iter()
             .find(|instance| instance.id == instance_id)

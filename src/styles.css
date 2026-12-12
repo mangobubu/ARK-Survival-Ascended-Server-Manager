@@ -380,7 +380,9 @@ button, input, textarea { font: inherit; }
   flex-direction: column;
 }
 .instance-list-card .ant-table { background: transparent; }
-.instance-list-card .ant-table-wrapper { min-height: 0; overflow: auto; padding: 0 8px 8px; }
+.instance-table-viewport { flex: 1; min-height: 0; margin: 0 8px 8px; }
+.instance-list-card .ant-table-wrapper { height: 100%; overflow: auto; }
+.instance-table-viewport--virtual .ant-table-wrapper { overflow: hidden; }
 .instance-list-card .ant-table-cell { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .instance-list-card .ant-table-selection-column .ant-table-selection { position: static; }
 .instance-list-card .ant-table-selection-column .ant-checkbox-wrapper {
@@ -399,15 +401,18 @@ button, input, textarea { font: inherit; }
   background-color: var(--instance-header-active);
 }
 .instance-list-card .ant-table-thead > tr > th { height: 36px; padding-block: 6px; color: #a4bacc; font-size: 12px; font-weight: 500; }
-.instance-list-card .ant-table-tbody > tr > td { height: 49px; padding-block: 7px; color: #c7d5e1; font-size: 12px; }
-.instance-list-card .ant-table-tbody > tr[data-status] > td.ant-table-cell {
+.instance-list-card .ant-table-row > .ant-table-cell { height: 49px; padding-block: 7px; color: #c7d5e1; font-size: 12px; }
+.instance-list-card .ant-table-virtual .ant-table-row > .ant-table-cell { display: flex; align-items: center; }
+.instance-list-card .ant-table-virtual .instance-version,
+.instance-list-card .ant-table-virtual .instance-name { min-width: 0; }
+.instance-list-card .ant-table-row[data-status] > .ant-table-cell {
   background: transparent !important;
   cursor: default;
 }
-.instance-list-card .ant-table-tbody > tr[aria-current="true"] > td:first-child {
+.instance-list-card .ant-table-row > .ant-table-selection-column {
   position: relative;
 }
-.instance-list-card .ant-table-tbody > tr[aria-current="true"] > td:first-child::before {
+.instance-list-card .ant-table-row[aria-current="true"] > .ant-table-cell:first-child::before {
   content: "";
   position: absolute;
   inset: 10px auto 10px 0;
@@ -419,25 +424,26 @@ button, input, textarea { font: inherit; }
 
 .instance-name { display: flex; align-items: center; gap: 9px; }
 .instance-name strong { overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
-.instance-status-ring {
+.instance-status-light {
   flex: none;
   width: 10px;
   height: 10px;
-  border: 2px solid currentColor;
+  background: currentColor;
   border-radius: 50%;
   color: #8396a8;
 }
-.instance-list-card tr:is([data-status="stopped"], [data-status="error"]) .instance-status-ring { color: #ff5164; }
-.instance-list-card tr[data-status="starting"] .instance-status-ring { color: #ffcf33; }
-.instance-list-card tr[data-status="running"] .instance-status-ring { color: #16d889; }
+.instance-list-card :is([data-status="stopped"], [data-status="error"]) .instance-status-light { color: #ff5164; }
+.instance-list-card [data-status="starting"] .instance-status-light { color: #ffcf33; }
+.instance-list-card [data-status="running"] .instance-status-light { color: #16d889; }
 @media (prefers-reduced-motion: no-preference) {
-  .instance-list-card tr:is([data-status="starting"], [data-status="running"]) .instance-status-ring {
+  .instance-list-card :is([data-status="starting"], [data-status="running"]) .instance-status-light {
+    box-shadow: 0 0 4px currentColor;
     animation: instance-breathe 2s ease-in-out infinite;
   }
 }
 @keyframes instance-breathe {
-  0%, 100% { opacity: .65; box-shadow: 0 0 0 transparent; }
-  50% { opacity: 1; box-shadow: 0 0 6px currentColor; }
+  0%, 100% { opacity: .65; }
+  50% { opacity: 1; }
 }
 .map-name { display: flex; align-items: center; gap: 8px; }
 .map-name b { color: #00aaff; font-size: 17px; }
@@ -452,7 +458,7 @@ button, input, textarea { font: inherit; }
 .player-cell { width: 100%; }
 .player-cell .ant-progress { display: block; width: 82%; line-height: 1; }
 .player-cell .ant-progress-inner { height: 4px !important; }
-.instance-list-card .ant-table-tbody > tr.ant-table-expanded-row > td.ant-table-cell {
+.instance-list-card .ant-table-expanded-row > .ant-table-cell {
   height: auto;
   padding: 0 10px 8px 45px;
   overflow: visible;
@@ -704,18 +710,22 @@ button, input, textarea { font: inherit; }
 .item-stack-modal__intro .ant-typography { margin-bottom: 0; font-size: 12px; }
 .item-stack-modal__toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .item-stack-modal__meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; color: #7f96a8; font-size: 11px; }
-.item-stack-editor-table-wrap { height: 360px; max-height: calc(100vh - 300px); overflow: auto; scrollbar-gutter: stable; border: 1px solid #113550; border-radius: 6px; background: rgba(2, 13, 23, .72); }
-.item-stack-editor-table { width: 100%; min-width: 980px; border-collapse: collapse; }
+.item-stack-editor-table-wrap { max-height: calc(100vh - 300px); overflow: auto; overflow-anchor: none; scrollbar-gutter: stable; border: 1px solid #113550; border-radius: 6px; background: rgba(2, 13, 23, .72); }
+.item-stack-editor-table { width: 100%; min-width: 980px; table-layout: fixed; border-collapse: collapse; }
+.item-stack-editor-table th:first-child { width: 34%; }
+.item-stack-editor-table th:nth-child(2) { width: 155px; }
+.item-stack-editor-table th:nth-child(3) { width: 90px; }
+.item-stack-editor-table th:last-child { width: 86px; }
 .item-stack-editor-table th,
 .item-stack-editor-table td { padding: 9px 10px; border-bottom: 1px solid #0c263a; vertical-align: top; }
 .item-stack-editor-table th { position: sticky; top: 0; z-index: 1; color: #9eb5c7; background: #04192a; font-size: 11px; font-weight: 600; text-align: left; }
 .item-stack-editor-table tbody tr:last-child td { border-bottom: 0; }
 .item-stack-editor-table tbody tr:hover td { background: rgba(0, 170, 255, .05); }
-.item-stack-editor-table__item { width: 34%; min-width: 300px; }
+.item-stack-editor-table__item { min-width: 300px; }
 .item-stack-select { width: 100%; }
 .item-stack-select-option { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; }
 .item-stack-select-option > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.item-stack-row-meta { margin-top: 5px; color: #6f879a; font-size: 10px; line-height: 1.4; }
+.item-stack-row-meta { margin-top: 5px; color: #6f879a; font-size: 10px; line-height: 1.4; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .item-stack-quantity-input { width: 135px; }
 .item-stack-preview { max-width: 390px; max-height: 72px; overflow: auto; }
 
@@ -786,8 +796,12 @@ button, input, textarea { font: inherit; }
   .curseforge-catalog-item__release strong { grid-column: auto; }
 }
 .panel-footer-actions { flex: 0 0 auto; padding: 8px 10px; display: flex; flex-direction: column; align-items: stretch; gap: 7px; border-top: 1px solid #0e2c43; background: #041321; }
-.panel-footer-actions__buttons { display: grid; grid-template-columns: repeat(auto-fit, 112px); gap: 7px; }
+.panel-footer-actions__buttons { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.config-save-status { flex: 1; text-align: center; color: var(--ant-color-text-secondary); font-size: 12px; }
+.config-save-error { display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
+.config-save-error .ant-typography { max-height: 84px; overflow: auto; font-size: 12px; }
 .panel-footer-actions__buttons .ant-btn { min-width: 0; padding-inline: 7px; font-size: 11px; }
+.panel-footer-actions__buttons .ant-btn-primary { min-width: 86px; }
 
 .quick-actions { flex: 0 0 50px; margin-top: 8px; padding: 5px 12px; display: flex; align-items: center; gap: 16px; }
 .quick-actions__title { flex: 0 0 95px; color: #c5d4df; }
@@ -806,8 +820,9 @@ button, input, textarea { font: inherit; }
 .profile-import-row { padding: 12px; border: 1px solid var(--ant-color-border, #66778866); border-radius: 6px; }
 .profile-import-field { margin: 10px 0 0 22px; overflow-wrap: anywhere; }
 
-.app-footer { min-height: 36px; flex: 0 0 36px; margin: 0 18px 8px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between; gap: 20px; border: 1px solid #103149; border-radius: 5px; background: linear-gradient(90deg, #041321, #03101c); font-size: 10px; }
-.app-footer > div { display: flex; gap: 30px; color: #71899c; }
+.app-footer { min-height: 36px; flex: 0 0 36px; margin: 0 18px 8px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between; gap: 20px; border: 1px solid #103149; border-radius: 5px; background: linear-gradient(90deg, #041321, #03101c); font-size: 14px; white-space: nowrap; }
+.app-footer > div { display: flex; min-width: 0; gap: 30px; color: #9eb0bf; }
+.app-footer__directory { overflow: hidden; text-overflow: ellipsis; }
 .confirm-blue-icon { color: #00aaff; }
 
 .ant-btn { box-shadow: none; }
@@ -2156,10 +2171,11 @@ html.theme-light .add-instance-preview__note,
 html.theme-light .config-field__label,
 html.theme-light .mod-name span,
 html.theme-light .mod-item__meta,
-html.theme-light .app-footer > div,
 html.theme-light .steamcmd-progress-stats span {
   color: #5d7082;
 }
+
+html.theme-light .app-footer > div { color: #42576b; }
 
 html.theme-light .settings-web-port-note {
   border-color: #c7d9e7;
@@ -2250,13 +2266,13 @@ html.theme-light .instance-list-card {
 }
 
 html.theme-light .instance-list-card .ant-table-thead > tr > th,
-html.theme-light .instance-list-card .ant-table-tbody > tr > td {
+html.theme-light .instance-list-card .ant-table-row > .ant-table-cell {
   color: #25384a;
 }
 
-html.theme-light .instance-list-card tr:is([data-status="stopped"], [data-status="error"]) .instance-status-ring { color: #df3348; }
-html.theme-light .instance-list-card tr[data-status="starting"] .instance-status-ring { color: #d7a300; }
-html.theme-light .instance-list-card tr[data-status="running"] .instance-status-ring { color: #09a568; }
+html.theme-light .instance-list-card :is([data-status="stopped"], [data-status="error"]) .instance-status-light { color: #df3348; }
+html.theme-light .instance-list-card [data-status="starting"] .instance-status-light { color: #d7a300; }
+html.theme-light .instance-list-card [data-status="running"] .instance-status-light { color: #08734c; }
 
 html.theme-light .brand__emblem {
   filter: brightness(0) saturate(0) opacity(.9);

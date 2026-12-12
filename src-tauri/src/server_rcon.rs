@@ -16,6 +16,66 @@ use tokio::time::timeout;
 
 const PLAYER_COUNT_POLL_TIMEOUT: Duration = Duration::from_secs(4);
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InstanceMetrics {
+    id: String,
+    pid: Option<u32>,
+    players: u32,
+    memory_usage_bytes: Option<u64>,
+}
+
+// 每个管理器进程只采样一次。即使所有窗口都隐藏，仍需记录玩家进出。
+pub(crate) async fn sample_instances(app: AppHandle, runtime: AppRuntime) {
+    let period = Duration::from_secs(5);
+    let mut timer = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        timer.tick().await;
+        let Ok(instances) = runtime.list_instances() else {
+            continue;
+        };
+        let live = instances
+            .into_iter()
+            .filter(|item| matches!(item.status, ServerStatus::Running | ServerStatus::Starting));
+        let samples = futures_util::future::join_all(
+            live.map(|item| refresh_instance_players(&app, &runtime, item)),
+        )
+        .await;
+        let mut metrics = Vec::new();
+        for sample in samples.into_iter().flatten() {
+            if !matches!(
+                sample.status,
+                ServerStatus::Running | ServerStatus::Starting
+            ) {
+                continue;
+            }
+            #[cfg(windows)]
+            let memory_usage_bytes = runtime.instance_memory_usage_bytes(
+                &sample,
+                &crate::ark_config::asa_server_executable(std::path::Path::new(
+                    &sample.install_path,
+                )),
+            );
+            #[cfg(not(windows))]
+            let memory_usage_bytes = None;
+            metrics.push(InstanceMetrics {
+                id: sample.id,
+                pid: sample.pid,
+                players: sample.players,
+                memory_usage_bytes,
+            });
+        }
+        if !metrics.is_empty() {
+            crate::command_events::publish_sync_event_best_effort(
+                &app,
+                crate::sync_events::INSTANCE_METRICS_EVENT,
+                metrics,
+            );
+        }
+    }
+}
+
 pub(crate) fn connection_settings<'a>(
     instance: &ServerInstance,
     config: &'a Value,
@@ -46,10 +106,15 @@ pub(crate) fn history(
     runtime: &AppRuntime,
     id: &str,
     cursor: Option<&rcon_history::Cursor>,
+    direction: Option<rcon_history::Direction>,
 ) -> Result<History, String> {
     let instance = runtime.get_instance(id)?;
     let dir = rcon_history::directory(&runtime.data_dir(), id);
-    let page = rcon_history::page(&dir, cursor).map_err(|e| format!("读取 RCON 历史失败：{e}"))?;
+    let page = match direction {
+        Some(_) => rcon_history::read_page(&dir, cursor, direction),
+        None => rcon_history::page(&dir, cursor),
+    }
+    .map_err(|e| format!("读取 RCON 历史失败：{e}"))?;
     #[cfg(windows)]
     let start = runtime.lock_processes()?.get(id).map(|p| p.started_at);
     #[cfg(windows)]
@@ -168,7 +233,10 @@ pub(crate) async fn refresh_instance_players(
         return Ok(instance);
     }
 
-    let config = runtime.get_config(&instance.id)?;
+    // 采样只需读取当前进程的连接参数，避免每五秒复制所有物品覆盖和保留的 INI。
+    let Some(config) = runtime.read_state()?.configs.get(&instance.id).cloned() else {
+        return Ok(instance);
+    };
     let Ok((rcon_port, admin_password)) = connection_settings(&instance, &config) else {
         return Ok(instance);
     };

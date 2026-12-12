@@ -180,29 +180,36 @@ export function hasRenderableNode(node: ReactNode): boolean {
   return true
 }
 
-export function filterSearchNode(node: ReactNode, query: string): ReactNode {
-  if (!query) return node
-  if (node == null || typeof node === 'boolean') return null
+// 只在表单内容变化后提取标签、提示和选项。连续输入复用同一份搜索文本。
+export function indexSearchNode(node: ReactNode): (query: string) => ReactNode {
+  if (node == null || typeof node === 'boolean') return () => null
   if (typeof node === 'string' || typeof node === 'number') {
-    return normalizeSearchText(node).includes(query) ? node : null
+    const text = normalizeSearchText(node)
+    return query => text.includes(query) ? node : null
   }
   if (Array.isArray(node)) {
-    const filtered = Children.toArray(node).map((child) => filterSearchNode(child, query)).filter(hasRenderableNode)
-    return filtered.length > 0 ? filtered : null
+    const children = Children.toArray(node).map(indexSearchNode)
+    return query => {
+      const filtered = children.map(match => match(query)).filter(hasRenderableNode)
+      return filtered.length ? filtered : null
+    }
   }
-  if (!isValidElement(node)) return null
+  if (!isValidElement(node)) return () => null
 
   const props = node.props as SearchableElementProps
   if (node.type === Field) {
-    return normalizeSearchText(collectSearchText(node)).includes(query) ? node : null
+    const text = normalizeSearchText(collectSearchText(node))
+    return query => text.includes(query) ? node : null
   }
-  const ownMatches = normalizeSearchText(collectOwnSearchText(node)).includes(query)
-  if (node.type === SectionCard && ownMatches) return node
-
-  const filteredChildren = filterSearchNode(props.children, query)
-  if (hasRenderableNode(filteredChildren)) {
-    return cloneElement(node as ReactElement<SearchableElementProps>, undefined, filteredChildren)
+  const text = normalizeSearchText(collectOwnSearchText(node))
+  const matchChildren = indexSearchNode(props.children)
+  return query => {
+    const ownMatches = text.includes(query)
+    if (node.type === SectionCard && ownMatches) return node
+    const filtered = matchChildren(query)
+    if (hasRenderableNode(filtered)) {
+      return cloneElement(node as ReactElement<SearchableElementProps>, undefined, filtered)
+    }
+    return ownMatches ? node : null
   }
-
-  return ownMatches ? node : null
 }

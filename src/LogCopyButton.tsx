@@ -1,4 +1,5 @@
 import { CopyOutlined } from '@ant-design/icons'
+import { useState } from 'react'
 import { Button, Tooltip, message } from 'antd'
 
 async function copyLogText(text: string) {
@@ -29,18 +30,27 @@ async function copyLogText(text: string) {
 interface LogCopyButtonProps {
   logName: string
   disabled: boolean
-  getText: () => string
+  getText: () => string | Promise<string>
 }
 
 export default function LogCopyButton({ logName, disabled, getText }: LogCopyButtonProps) {
   const [messageApi, contextHolder] = message.useMessage()
+  const [copying, setCopying] = useState(false)
   const label = `复制${logName}`
 
   const handleCopy = async () => {
-    if (await copyLogText(getText())) {
-      void messageApi.success(`已复制${logName}`)
-    } else {
+    if (disabled || copying) return
+    setCopying(true)
+    try {
+      if (await copyLogText(await getText())) {
+        void messageApi.success(`已复制${logName}`)
+        return
+      }
       void messageApi.error('无法写入剪贴板，请选中日志文本后手动复制')
+    } catch (error) {
+      void messageApi.error(`复制失败：${String(error)}`)
+    } finally {
+      setCopying(false)
     }
   }
 
@@ -54,6 +64,7 @@ export default function LogCopyButton({ logName, disabled, getText }: LogCopyBut
           icon={<CopyOutlined />}
           aria-label={label}
           disabled={disabled}
+          loading={copying}
           onClick={handleCopy}
         />
       </Tooltip>

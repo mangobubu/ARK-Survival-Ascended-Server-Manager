@@ -46,37 +46,19 @@ pub(crate) fn export_instances_for_transfer(
     runtime: &AppRuntime,
     instance_ids: Vec<String>,
 ) -> Result<ExportTransfer, String> {
-    let snapshot = runtime.snapshot()?;
-    let selected = if instance_ids.is_empty() {
-        snapshot.instances
-    } else {
-        snapshot
-            .instances
-            .into_iter()
-            .filter(|instance| instance_ids.iter().any(|id| id == &instance.id))
-            .collect()
-    };
-
-    if selected.is_empty() {
+    let snapshot = runtime.read_state()?;
+    let mut bundles = Vec::new();
+    for instance in &snapshot.instances {
+        if !instance_ids.is_empty() && !instance_ids.contains(&instance.id) {
+            continue;
+        }
+        let mut bundle = snapshot.saved_bundle(instance)?;
+        redact_sensitive_config(&mut bundle.config);
+        bundles.push(bundle);
+    }
+    if bundles.is_empty() {
         return Err("没有可导出的实例".to_string());
     }
-
-    let bundles = selected
-        .into_iter()
-        .map(|instance| {
-            let mut config = snapshot
-                .configs
-                .get(&instance.id)
-                .cloned()
-                .unwrap_or_else(|| serde_json::json!({}));
-            redact_sensitive_config(&mut config);
-            InstanceConfigBundle {
-                config,
-                mods: snapshot.mods.get(&instance.id).cloned().unwrap_or_default(),
-                instance,
-            }
-        })
-        .collect::<Vec<_>>();
 
     let exported_at = current_timestamp_text();
     let exported_instances = bundles.len();

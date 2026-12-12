@@ -187,6 +187,17 @@ export interface InstanceDetailsEdits {
   description?: string
 }
 
+export interface InstanceEditorData {
+  config: Partial<ServerConfig>
+  mods: ModItem[]
+  details?: {
+    map?: { name: string; code: string } | null
+    installPath?: string | null
+    description?: string | null
+  }
+  pendingRestart?: boolean
+}
+
 export type InstancePortKind = 'gamePort' | 'rconPort'
 
 export interface ProfileImportFile {
@@ -313,6 +324,8 @@ export interface RconCursor {
 export interface RconHistoryPage {
   entries: RconEntry[]
   cursor: RconCursor
+  before?: RconCursor | null
+  keepPrevious?: number
   reset: boolean
   hasMore: boolean
   connected: boolean

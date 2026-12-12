@@ -165,7 +165,7 @@ pub fn publish_settings_changed_and_apply<T: Serialize>(
     let payload =
         serde_json::to_value(payload).map_err(|error| format!("序列化同步事件失败：{error}"))?;
 
-    app.emit(event_name, payload.clone())
+    app.emit(event_name, &payload)
         .map_err(|error| format!("发送同步事件失败：{error}"))?;
 
     if event_name == SETTINGS_CHANGED_EVENT

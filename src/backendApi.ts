@@ -19,6 +19,7 @@ import type {
   ImportedServerConfigPreview,
   InstanceDirectoryListing,
   InstanceDetailsEdits,
+  InstanceEditorData,
   InstancePortKind,
   JobProgress,
   LogClearScope,
@@ -248,12 +249,12 @@ export const listHostDirectories = (path?: string | null) =>
 export const listHostNetworkInterfaces = () =>
   invokeCommand<HostNetworkInterface[]>('list_host_network_interfaces')
 
-export const getInstanceConfig = (instanceId: string) => invokeCommand<Partial<ServerConfig>>('get_instance_config', { instanceId })
+export const getInstanceEditor = (instanceId: string) =>
+  invokeCommand<InstanceEditorData>('get_instance_editor', { instanceId })
 
-export const getInstanceMods = (instanceId: string) => invokeCommand<ModItem[]>('get_instance_mods', { instanceId })
+type SavedInstance = ServerInstance & { editor?: InstanceEditorData | null }
 
-export function submitInstanceConfig(
-  command: 'save_instance_config' | 'apply_instance_config',
+export async function saveInstanceConfig(
   instanceId: string,
   config: ServerConfig,
   mods: ModItem[],
@@ -261,7 +262,11 @@ export function submitInstanceConfig(
   sourceClientId: string,
 ) {
   const details = { ...edits, map: edits.map && resolveMapSelection(edits.map) }
-  return invokeCommand<ServerInstance>(command, { instanceId, config, mods, details, sourceClientId })
+  const args = { instanceId, config, mods, details, sourceClientId }
+  const command = 'save_instance_config'
+  if (isTauriRuntime()) return invoke<SavedInstance>(command, args)
+  // 编辑器自动保存不弹出逐次确认框，Web 请求仍按原策略逐次领取一次性令牌。
+  return sendWebCommand<SavedInstance>(await getWebCommandSecurityPolicy(command), args)
 }
 
 export const updateInstanceMods = (instanceId: string, mods: ModItem[]) =>
@@ -303,20 +308,30 @@ export async function stopConfirmedInstance(instanceId: string) {
   return sendWebCommand<ServerInstance>(await getWebCommandSecurityPolicy(command), args)
 }
 
-export const restartInstance = (instanceId: string) => invokeCommand<ServerInstance>('restart_instance', { instanceId })
+export async function restartConfirmedInstance(instanceId: string) {
+  const command = 'restart_instance'
+  if (isTauriRuntime()) return invoke<ServerInstance>(command, { instanceId })
+  return sendWebCommand<ServerInstance>(await getWebCommandSecurityPolicy(command), { instanceId })
+}
 
 export const refreshInstanceStatus = (instanceId: string) => invokeCommand<ServerInstance>('refresh_instance_status', { instanceId })
 
 export const executeRconCommand = (instanceId: string, command: string) =>
   invokeCommand<string>('execute_rcon_command', { instanceId, command })
 
-export const queryRconHistory = (instanceId: string, cursor?: RconCursor) =>
-  invokeCommand<RconHistoryPage>('query_rcon_history', { instanceId, cursor })
+export const queryRconHistory = (instanceId: string, cursor?: RconCursor, direction?: 'latest' | 'before' | 'after') =>
+  invokeCommand<RconHistoryPage>('query_rcon_history', { instanceId, cursor, direction })
 
 export const clearRconHistory = (instanceId: string) =>
   invokeCommand<void>('clear_rcon_history', { instanceId })
 
-export const queryLogs = (limit = 500) => invokeCommand<LogLine[]>('query_logs', { limit })
+export const queryLogs = (limit: number, history: LogLine[]) =>
+  invokeCommand<LogLine[] | { append: LogLine[] }>('query_logs', {
+    limit,
+    cursor: history.length ? {
+      firstId: history[0].id, lastId: history[history.length - 1].id, count: history.length,
+    } : undefined,
+  })
 
 export const clearLogs = () => invokeCommand<void>('clear_logs')
 

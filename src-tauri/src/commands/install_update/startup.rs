@@ -73,7 +73,11 @@ pub(super) fn prepare_startup_update(
     id: &str,
     public: Option<NonZeroU32>,
 ) -> Result<Option<(ServerInstance, UpdateOperationGuard)>, String> {
-    if !bool_from_config(&runtime.get_config(id)?, "autoUpdateServer", true) {
+    let config = match runtime.pending_config(id)? {
+        Some(draft) => draft.config,
+        None => runtime.get_config(id)?,
+    };
+    if !bool_from_config(&config, "autoUpdateServer", true) {
         return Ok(None);
     }
     let (instance, operation) = runtime.begin_instance_update(id)?;

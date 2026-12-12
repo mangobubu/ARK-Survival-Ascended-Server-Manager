@@ -18,6 +18,8 @@ mod instance_details;
 #[cfg(windows)]
 mod instance_memory;
 mod profile_import;
+mod read_latency;
+mod throughput;
 mod update_queue;
 
 pub(crate) fn test_runtime(data_dir: &Path) -> AppRuntime {
@@ -27,7 +29,10 @@ pub(crate) fn test_runtime(data_dir: &Path) -> AppRuntime {
         _data_lock: None,
         recovery_errors: Arc::default(),
         api_versions: Arc::default(),
-        data: Arc::new(Mutex::new(ManagerData::default())),
+        server_versions: Arc::default(),
+        data: Arc::default(),
+        state_writer: Arc::default(),
+        pending_console: Arc::default(),
         processes: Arc::new(Mutex::new(HashMap::new())),
         configuration_operation: Arc::new(Mutex::new(false)),
         lifecycle_operations: Arc::new(Mutex::new(HashSet::new())),
@@ -335,7 +340,11 @@ fn 旧实例的查询端口可以复用且不会重新写入配置() {
         state.to_string(),
     )
     .unwrap();
-    *runtime.lock().unwrap() = crate::app_persistence::read_data(temp.path()).unwrap();
+    runtime
+        .publish_state(Arc::new(
+            crate::app_persistence::read_data(temp.path()).unwrap(),
+        ))
+        .unwrap();
 
     let old_config = runtime.get_config("old").unwrap();
     assert!(old_config.get("queryPort").is_none());

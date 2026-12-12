@@ -57,6 +57,11 @@ const WEB_COMMAND_POLICIES: &[WebCommandPolicy] = &[
     ),
     policy("get_instance_config", "读取实例配置", WebCommandRisk::Read),
     policy(
+        "get_instance_editor",
+        "读取实例编辑配置和模组",
+        WebCommandRisk::Read,
+    ),
+    policy(
         "list_host_network_interfaces",
         "读取运行主机网卡地址",
         WebCommandRisk::Read,

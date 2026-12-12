@@ -52,7 +52,7 @@ export function instanceStopAction(status: ServerStatus) {
   return status === 'updating' || status === 'queued' ? 'cancelUpdate' : 'stop'
 }
 
-export function serverApiAction(item: ServerInstance) {
+export function serverApiAction(item: Pick<ServerInstance, 'serverApiInstalled'>) {
   return item.serverApiInstalled ? '更新 ASA Server API' : '部署 ASA Server API'
 }
 

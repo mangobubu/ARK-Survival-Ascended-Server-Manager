@@ -14,7 +14,7 @@ pub(crate) const SETTINGS_FILE_NAME: &str = "config.toml";
 pub(crate) fn read_data(data_dir: &Path) -> Result<ManagerData, String> {
     let mut state = state_file::read_state_file(data_dir)?;
     for config in state.configs.values_mut() {
-        crate::ark_config_values::discard_legacy_config_fields(config);
+        crate::ark_config_values::discard_legacy_config_fields(std::sync::Arc::make_mut(config));
     }
     let settings = if settings_config::settings_config_path(data_dir).exists() {
         settings_config::read_settings_config(data_dir)?
@@ -27,9 +27,17 @@ pub(crate) fn read_data(data_dir: &Path) -> Result<ManagerData, String> {
     Ok(ManagerData {
         settings,
         instances: state.instances,
-        configs: state.configs,
-        mods: state.mods,
-        logs: state.logs,
+        configs: state.configs.into(),
+        pending_configs: state.pending_configs.into(),
+        mods: state.mods.into(),
+        logs: state
+            .logs
+            .into_iter()
+            .rev()
+            .take(crate::app_logs::MAX_LOG_LINES)
+            .rev()
+            .map(Into::into)
+            .collect(),
         server_sessions: state.server_sessions,
         online_players: state.online_players,
     })
@@ -42,6 +50,13 @@ pub(crate) fn write_data(data_dir: &Path, data: &ManagerData) -> Result<(), Stri
     state_file::write_state_file(data_dir, data)
 }
 
+pub(crate) fn write_runtime_state(data_dir: &Path, data: &ManagerData) -> Result<(), String> {
+    if !settings_config_path(data_dir).exists() {
+        return write_data(data_dir, data);
+    }
+    state_file::write_state_file(data_dir, data)
+}
+
 pub(crate) fn migrate_manager_data_secrets(data: &mut ManagerData) -> Result<bool, String> {
     web_auth::migrate_web_admin_password_hash(&mut data.settings.web_admin_password)
 }
@@ -50,6 +65,57 @@ pub(crate) fn migrate_manager_data_secrets(data: &mut ManagerData) -> Result<boo
 mod tests {
     use super::*;
     use crate::models::GlobalSettings;
+
+    #[test]
+    fn 加载超长历史后仅保留最近日志并可继续追加() {
+        use crate::app_logs::MAX_LOG_LINES;
+
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = crate::app_state::tests::test_runtime(temp.path());
+        let mut line = runtime.add_log("测试", "info", "旧日志").unwrap();
+        let legacy = state_file::ManagerStateFile {
+            logs: (0..MAX_LOG_LINES + 3)
+                .map(|id| {
+                    line.id = id as u64;
+                    line.clone()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        fs::write(
+            temp.path().join(STATE_FILE_NAME),
+            serde_json::to_vec(&legacy).unwrap(),
+        )
+        .unwrap();
+        let loaded = crate::app_state::AppRuntime::load_directory(temp.path().into()).unwrap();
+        let history = loaded.query_logs(None).unwrap();
+        assert_eq!(history.len(), MAX_LOG_LINES);
+        assert_eq!(history[0].id, 3);
+        assert_eq!(history.last().unwrap().id, (MAX_LOG_LINES + 2) as u64);
+        loaded.add_log("测试", "info", "新日志").unwrap();
+        let saved = state_file::read_state_file(temp.path()).unwrap();
+        assert_eq!(saved.logs.len(), MAX_LOG_LINES);
+        assert_eq!(saved.logs[0].id, 4);
+        assert_eq!(saved.logs.last().unwrap().message, "新日志");
+    }
+
+    #[test]
+    fn 仅更新运行状态时保留全局设置文件并隔离全局凭据() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = crate::app_state::tests::test_runtime(temp.path());
+        runtime.persist_change(|_| Ok(())).unwrap();
+        let path = settings_config_path(temp.path());
+        let original = fs::read_to_string(&path).unwrap() + "\n# 用于识别重写\n";
+        fs::write(&path, &original).unwrap();
+        runtime
+            .add_console_batch("模拟服", "info", &["a".into(), "b".into()])
+            .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        let state: serde_json::Value =
+            serde_json::from_slice(&fs::read(temp.path().join(STATE_FILE_NAME)).unwrap()).unwrap();
+        assert!(state.get("settings").is_none());
+        assert_eq!(state["logs"][1]["message"], "b");
+    }
 
     #[test]
     fn 自动迁移_web_管理员明文密码为哈希() {
@@ -155,8 +221,14 @@ mod tests {
     #[test]
     fn 旧状态文件中的_settings_可迁移到_config_toml() {
         let temp = tempfile::tempdir().expect("创建临时目录");
-        let mut legacy = ManagerData::default();
-        legacy.settings.theme = "light".to_string();
+        let settings = GlobalSettings {
+            theme: "light".to_string(),
+            ..Default::default()
+        };
+        let legacy = state_file::ManagerStateFile {
+            settings: Some(settings),
+            ..Default::default()
+        };
         fs::write(
             temp.path().join(STATE_FILE_NAME),
             serde_json::to_string_pretty(&legacy).expect("序列化旧状态文件"),

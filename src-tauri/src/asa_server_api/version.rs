@@ -3,44 +3,29 @@ use super::{
     archive::{self, CoreFingerprint},
     release,
 };
+use crate::file_cache::{FileCache, FileStamp};
 use std::{
-    collections::HashMap,
     fs::{self, File},
     io::Read,
-    path::{Path, PathBuf},
-    sync::Mutex,
+    path::Path,
     time::SystemTime,
 };
 
 #[derive(Default)]
 pub(crate) struct InstalledApiVersions {
-    fingerprints: Mutex<HashMap<PathBuf, (FileStamp, CoreFingerprint)>>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct FileStamp {
-    size: u64,
-    created: Option<SystemTime>,
-    modified: SystemTime,
-}
-
-impl FileStamp {
-    fn read(path: &Path) -> Option<Self> {
-        let metadata = path.metadata().ok()?;
-        Some(Self {
-            size: metadata.len(),
-            modified: metadata.modified().ok()?,
-            created: metadata.created().ok(),
-        })
-    }
+    fingerprints: FileCache<CoreFingerprint>,
 }
 
 impl InstalledApiVersions {
+    pub(crate) fn invalidate_directory(&self, directory: &Path) {
+        self.fingerprints.invalidate_directory(directory);
+    }
+
     pub(crate) fn read(&self, server: &Path, packages: &Path) -> Option<String> {
         let dir = server.parent()?;
         let core = archive::checked_path(dir, Path::new(CORE)).ok()?;
         let stamp = FileStamp::read(&core)?;
-        let fingerprint = self.fingerprint(&core, stamp, || {
+        let fingerprint = self.fingerprints.get_or_read(&core, stamp, || {
             Some(CoreFingerprint {
                 size: stamp.size,
                 crc32: archive::file_crc32(&mut File::open(&core).ok()?).ok()?,
@@ -59,26 +44,6 @@ impl InstalledApiVersions {
             })
     }
 
-    fn fingerprint(
-        &self,
-        path: &Path,
-        stamp: FileStamp,
-        read: impl FnOnce() -> Option<CoreFingerprint>,
-    ) -> Option<CoreFingerprint> {
-        // 多个实例及客户端每两秒刷新，DLL 和共享安装包只在文件变化时重读。
-        if let Some((previous, core)) = self.fingerprints.lock().ok()?.get(path)
-            && *previous == stamp
-        {
-            return Some(*core);
-        }
-        let core = read()?;
-        self.fingerprints
-            .lock()
-            .ok()?
-            .insert(path.to_owned(), (stamp, core));
-        Some(core)
-    }
-
     fn version_from_packages(&self, packages: &Path, core: CoreFingerprint) -> Option<String> {
         let mut matched = None;
         for entry in fs::read_dir(packages).ok()?.flatten() {
@@ -91,7 +56,8 @@ impl InstalledApiVersions {
             };
             let path = entry.path();
             let fingerprint = FileStamp::read(&path).and_then(|stamp| {
-                self.fingerprint(&path, stamp, || archive::package_core_fingerprint(&path))
+                self.fingerprints
+                    .get_or_read(&path, stamp, || archive::package_core_fingerprint(&path))
             });
             if fingerprint == Some(core) {
                 if matched

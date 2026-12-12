@@ -1,6 +1,6 @@
 [package]
 name = "asa-server-manager"
-version = "0.6.2"
+version = "0.7.0"
 description = "ARK: Survival Ascended server manager prototype"
 authors = ["ASA Server Manager"]
 edition = "2024"
@@ -23,7 +23,7 @@ regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "blocking"] }
 ring = "0.17.14"
 rsa = { version = "0.9.10", features = ["pem", "sha2", "getrandom"] }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.10"
 tauri = { version = "2.11.4", features = ["tray-icon"] }

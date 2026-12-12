@@ -8,7 +8,6 @@ import {
   FolderOpenOutlined,
   PlayCircleFilled,
   ReloadOutlined,
-  SaveOutlined,
   SettingOutlined,
   StopFilled,
   TeamOutlined,
@@ -17,7 +16,7 @@ import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { open } from '@tauri-apps/plugin-dialog'
 import { Button, Empty, message, Modal, Space, Splitter, Typography } from 'antd'
 import type { MenuProps } from 'antd'
-import { defaultConfig, mapSelectionError } from './data'
+import { useInstanceEditor } from './useInstanceEditor'
 import {
   Logo,
   PanelLoading,
@@ -25,12 +24,11 @@ import {
   instanceStopAction,
   isInstanceInactive,
   serverApiAction,
-  enforceRequiredRconConfig,
 } from './appShell'
 import { QuickActions } from './appDashboardPanels'
 import { ClusterLogCard, type ClusterLogHandle } from './ClusterLogCard'
 import {
-  mergeJobProgress,
+  recordJobProgress,
   parseSteamCmdProgressLog,
 } from './jobProgressView'
 import InstanceTable from './InstanceTable'
@@ -44,8 +42,6 @@ import {
   deployServerApi,
   exportCluster,
   exportInstanceConfig,
-  getInstanceConfig,
-  getInstanceMods,
   importInstanceConfig,
   importInstanceConfigFile,
   installOrUpdateInstance,
@@ -54,7 +50,7 @@ import {
   openDirectoryPath,
   openInstanceDirectory,
   refreshInstanceStatus,
-  submitInstanceConfig,
+  restartConfirmedInstance,
   startInstance as startInstanceCommand,
   stopConfirmedInstance,
   suggestInstancePorts,
@@ -64,8 +60,10 @@ import SteamCmdSetup from './SteamCmdSetup'
 import { currentWindowBackgroundColor } from './themePreference'
 import {
   ADD_INSTANCE_CREATED_EVENT,
+  BACKEND_RECONNECTED_EVENT,
   INSTANCE_CONFIG_CHANGED_EVENT,
   INSTANCE_DELETED_EVENT,
+  INSTANCE_METRICS_EVENT,
   INSTANCE_STATUS_EVENT,
   INSTANCES_CHANGED_EVENT,
   JOB_PROGRESS_EVENT,
@@ -74,12 +72,9 @@ import {
 } from './syncEvents'
 import type {
   GlobalSettings,
-  InstanceDetailsEdits,
   InstanceCreatedEvent,
   JobProgress,
   LogLine,
-  ModItem,
-  ServerConfig,
   ServerInstance,
 } from './types'
 import { ADD_INSTANCE_WINDOW_LABEL, MAIN_WINDOW_LABEL, RCON_WINDOW_LABEL_PREFIX } from './windowEvents'
@@ -87,26 +82,8 @@ import { ADD_INSTANCE_WINDOW_LABEL, MAIN_WINDOW_LABEL, RCON_WINDOW_LABEL_PREFIX 
 const { Text } = Typography
 const ConfigPanel = lazy(() => import('./ConfigPanel'))
 const ProfileImportDialog = lazy(() => import('./ProfileImportDialog'))
-const PLAYER_STATUS_POLL_INTERVAL_MS = 5_000
-const BACKEND_SYNC_WATCHDOG_INTERVAL_MS = 2_000
-const appVersionLabel = `v${__APP_VERSION__} Rust Backend`
-// 每个窗口或标签页单独生成，局域网 HTTP 页面也能使用 getRandomValues。
-const configEditorId = crypto.getRandomValues(new Uint32Array(4)).join('-')
-
-type ConfigOperationKind = 'save' | 'apply'
-
-function draftValidationError(config: ServerConfig, details: InstanceDetailsEdits) {
-  if (!config.sessionName.trim()) return '请输入实例名称'
-  if (details.installPath !== undefined && !details.installPath.trim()) return '请输入实例目录'
-  if (!config.adminPassword) return '请先设置管理员密码，RCON 必须保持启用'
-  return details.map && mapSelectionError(details.map)
-}
-
-interface ConfigOperation {
-  id: number
-  instanceId: string
-  kind: ConfigOperationKind
-}
+const BACKEND_SYNC_WATCHDOG_INTERVAL_MS = 15_000
+const appVersionLabel = `v${__APP_VERSION__}`
 
 // 实例列表和实时状态事件中的字段都是标量。
 function sameInstance(a: ServerInstance, b: ServerInstance) {
@@ -153,48 +130,28 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
   const [instances, setInstances] = useState<ServerInstance[]>([])
   const [selectedId, setSelectedId] = useState('')
   const [selectedRows, setSelectedRows] = useState<Key[]>([])
-  const [config, setConfig] = useState<ServerConfig>(defaultConfig)
-  const [details, setDetails] = useState<InstanceDetailsEdits>({})
-  const [configLoad, setConfigLoad] = useState<{ id: string; error?: string }>({ id: '' })
   const configNavigation = useRef<ConfigPanelNavigation>({ activeTab: 'basic', search: '', positions: {} })
-  const [mods, setMods] = useState<ModItem[]>([])
   const clusterLogRef = useRef<ClusterLogHandle>(null)
-  const [dirty, setDirty] = useState(false)
-  const savedConfigRef = useRef<Partial<ServerConfig>>({})
-  const savedModsRef = useRef<ModItem[]>([])
+  const [restarting, setRestarting] = useState(false)
+  const selectionRequest = useRef(0)
   const childWindowBackgroundColor = currentWindowBackgroundColor(globalSettings.theme)
   const [jobProgress, setJobProgress] = useState<Record<string, JobProgress>>({})
   const [checkingMods, setCheckingMods] = useState(false)
-  const [configOperation, setConfigOperation] = useState<ConfigOperation | null>(null)
-  const [applyConfirmationOpen, setApplyConfirmationOpen] = useState(false)
   const [webDialog, setWebDialog] = useState<WebDialogState>(null)
   const [webFileManagerInstance, setWebFileManagerInstance] = useState<ServerInstance | null>(null)
   const webImportInputRef = useRef<HTMLInputElement>(null)
   const [profileImportOpen, setProfileImportOpen] = useState(false)
   const instancesRef = useRef<ServerInstance[]>([])
   const selectedIdRef = useRef('')
-  const configRevisionRef = useRef(0)
-  const configLoadSequence = useRef(0)
-  const configOperationRef = useRef<ConfigOperation | null>(null)
-  const configOperationSequenceRef = useRef(0)
-  const applyConfirmationOpenRef = useRef(false)
-  const statusPollInFlightRef = useRef(false)
   const steamCmdProgressSamplesRef = useRef<Record<string, { downloadedBytes: number; lineId: number }>>({})
   const [messageApi, contextHolder] = message.useMessage()
   const [modal, modalContext] = Modal.useModal()
 
   const selected = instances.find((item) => item.id === selectedId)
-  const draftReady = !!selected && selected.id === configLoad.id && !configLoad.error
   const selectedItems = useMemo(() => {
     const ids = new Set(selectedRows)
     return instances.filter(item => ids.has(item.id))
   }, [instances, selectedRows])
-  const configOperationBusy = configOperation !== null
-  const savingConfig = configOperation?.kind === 'save'
-  const applyingConfig = configOperation?.kind === 'apply'
-  const selectedLifecycleBusy = selected
-    ? ['starting', 'stopping', 'queued', 'updating', 'backingUp'].includes(selected.status)
-    : false
   const running = instances.filter((item) => item.status === 'running').length
   const totalPlayers = instances.reduce((sum, item) => sum + item.players, 0)
   const playerCapacity = instances.reduce((sum, item) => sum + item.maxPlayers, 0)
@@ -218,31 +175,24 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
     })
   }, [])
 
-  const pollLiveInstanceStatus = useCallback(async () => {
-    if (statusPollInFlightRef.current) return
-
-    const liveInstanceIds = instancesRef.current
-      .filter((item) => item.status === 'running' || item.status === 'starting')
-      .map((item) => item.id)
-    if (liveInstanceIds.length === 0) return
-
-    statusPollInFlightRef.current = true
-    try {
-      const results = await Promise.allSettled(liveInstanceIds.map((id) => refreshInstanceStatus(id)))
-      results.forEach((result) => {
-        if (result.status === 'fulfilled') replaceInstance(result.value)
-      })
-    } finally {
-      statusPollInFlightRef.current = false
-    }
-  }, [replaceInstance])
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      void pollLiveInstanceStatus()
-    }, PLAYER_STATUS_POLL_INTERVAL_MS)
-    return () => window.clearInterval(timer)
-  }, [pollLiveInstanceStatus])
+  // 配置面板只依赖实例资料与运行状态，内存和在线人数变化不应重建表单。
+  const editorInstance = useMemo(() => {
+    if (!selected) return undefined
+    const { id, name, map, mapCode, installPath, description, status } = selected
+    return { id, name, map, mapCode, installPath, description, status }
+  }, [selected?.id, selected?.name, selected?.map, selected?.mapCode,
+    selected?.installPath, selected?.description, selected?.status])
+  const editor = useInstanceEditor(editorInstance, replaceInstance)
+  const { draft, flush, load, busy, isCurrent, updateMods } = editor
+  const reloadEditor = useCallback(() => {
+    if (editorInstance) void load(editorInstance)
+  }, [editorInstance, load])
+  const ensureSaved = useCallback(async (id?: string) => {
+    if (id && id !== selectedIdRef.current) return true
+    if (await flush()) return true
+    messageApi.warning('配置尚未保存，请先处理编辑面板中的提示')
+    return false
+  }, [flush, messageApi])
 
   const updateJobProgressFromLog = useCallback((line: LogLine) => {
     const instance = instancesRef.current.find((item) => item.name === line.instance)
@@ -263,24 +213,14 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
       lineId: line.id,
     }
 
-    setJobProgress((current) => {
-      if (current[instance.id]?.phase === 'deployingApi') return current
-      const next: JobProgress = {
-        jobId: `steamcmd-log-${line.id}`,
-        instanceId: instance.id,
-        phase: parsed.phase,
-        percent: parsed.percent,
-        message: 'SteamCMD progress',
-        detail: line.message,
-        downloadedBytes: parsed.downloadedBytes,
-        totalBytes: parsed.totalBytes,
-        bytesPerSecond,
-      }
-      return {
-        ...current,
-        [instance.id]: mergeJobProgress(current[instance.id], next),
-      }
-    })
+    setJobProgress(current => recordJobProgress(current, {
+      jobId: `steamcmd-log-${line.id}`,
+      instanceId: instance.id,
+      ...parsed,
+      message: 'SteamCMD progress',
+      detail: line.message,
+      bytesPerSecond,
+    }, true))
   }, [])
 
   const loadInstances = useCallback(async () => {
@@ -303,31 +243,19 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
       return next
     })
     const ids = new Set(loaded.map(item => item.id))
+    const samples = steamCmdProgressSamplesRef.current
+    for (const id of Object.keys(samples)) {
+      if (!ids.has(id)) delete samples[id]
+    }
+    setJobProgress(current => {
+      const stale = Object.keys(current).filter(id => !ids.has(id))
+      if (!stale.length) return current
+      const next = { ...current }
+      for (const id of stale) delete next[id]
+      return next
+    })
     setSelectedRows(current => current.every(id => ids.has(String(id))) ? current : current.filter(id => ids.has(String(id))))
     return loaded
-  }, [])
-
-  const loadInstanceDetails = useCallback(async (instanceId: string) => {
-    if (!instanceId) return
-    const sequence = ++configLoadSequence.current
-    setConfigLoad({ id: '' })
-    try {
-      const [loadedConfig, loadedMods] = await Promise.all([getInstanceConfig(instanceId), getInstanceMods(instanceId)])
-      if (selectedIdRef.current !== instanceId || configLoadSequence.current !== sequence) return
-      configRevisionRef.current += 1
-      savedConfigRef.current = loadedConfig
-      savedModsRef.current = loadedMods
-      const name = instancesRef.current.find(item => item.id === instanceId)?.name ?? defaultConfig.sessionName
-      setConfig(enforceRequiredRconConfig({ ...defaultConfig, sessionName: name, ...loadedConfig }))
-      setConfigLoad({ id: instanceId })
-      setDetails({})
-      setMods(loadedMods)
-      setDirty(false)
-    } catch (error) {
-      if (selectedIdRef.current === instanceId && configLoadSequence.current === sequence) {
-        setConfigLoad({ id: instanceId, error: String(error) })
-      }
-    }
   }, [])
 
   const updateJobProgressFromLogs = useCallback((lines: LogLine[]) => {
@@ -345,10 +273,6 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
   }, [loadInstances, messageApi, refreshLogs])
 
   useEffect(() => {
-    void loadInstanceDetails(selectedId)
-  }, [loadInstanceDetails, selectedId])
-
-  useEffect(() => {
     let pending = false
     const sync = async () => {
       if (pending || document.hidden) return
@@ -361,19 +285,19 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
     }
     const timer = window.setInterval(sync, BACKEND_SYNC_WATCHDOG_INTERVAL_MS)
     document.addEventListener('visibilitychange', sync)
+    window.addEventListener(BACKEND_RECONNECTED_EVENT, sync)
     return () => {
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', sync)
+      window.removeEventListener(BACKEND_RECONNECTED_EVENT, sync)
     }
   }, [loadInstances, refreshLogs])
 
   const installInstance = useCallback(async (item: ServerInstance) => {
     try {
+      if (!await ensureSaved(item.id)) return
       const updated = await installOrUpdateInstance(item.id, (progress) => {
-        setJobProgress((current) => ({
-          ...current,
-          [item.id]: mergeJobProgress(current[item.id], progress),
-        }))
+        setJobProgress(current => recordJobProgress(current, progress))
       })
       replaceInstance(updated)
       messageApi.success(`${item.name} 服务端文件校验完成，构建信息见实例日志`)
@@ -415,11 +339,11 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
       }
       await refreshLogs()
     }
-  }, [messageApi, refreshLogs, replaceInstance])
+  }, [ensureSaved, messageApi, refreshLogs, replaceInstance])
 
   const onInstanceCreated = useEffectEvent(({ instance }: InstanceCreatedEvent) => {
     replaceInstance(instance)
-    if (!dirty) {
+    if (!draft?.dirty && !restarting) {
       selectedIdRef.current = instance.id
       setSelectedId(instance.id)
     }
@@ -427,24 +351,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
     messageApi.success(`${instance.name} 已添加，游戏端口 ${instance.gamePort}，RCON 端口 ${instance.rconPort}`)
   })
 
-  const onConfigChanged = useEffectEvent((payload: InstanceConfigChangedEvent) => {
-    if (payload.sourceClientId === configEditorId) return
-    replaceInstance(payload.instance)
-    if (payload.instanceId !== selectedIdRef.current) return
-    if (dirty && draftReady) {
-      messageApi.info('检测到另一端已更新当前实例配置；已保留你本地尚未保存的编辑')
-      return
-    }
-    configRevisionRef.current += 1
-    configLoadSequence.current += 1
-    savedConfigRef.current = payload.config
-    savedModsRef.current = payload.mods
-    setConfig(enforceRequiredRconConfig({ ...defaultConfig, sessionName: payload.instance.name, ...payload.config }))
-    setConfigLoad({ id: payload.instanceId })
-    setDetails({})
-    setMods(payload.mods)
-    setDirty(false)
-  })
+  const onConfigChanged = useEffectEvent((payload: InstanceConfigChangedEvent) => editor.receive(payload))
 
   useEffect(() => {
     let disposed = false
@@ -454,12 +361,26 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
       if (!disposed) replaceInstance(instance)
     }))
 
+    unlisteners.push(subscribeBackendEvent(INSTANCE_METRICS_EVENT, samples => {
+      if (disposed || document.hidden) return
+      const metrics = new Map(samples.map(sample => [sample.id, sample]))
+      setInstances(current => {
+        let changed = false
+        const next = current.map(item => {
+          const sample = metrics.get(item.id)
+          if (!sample || sample.pid !== item.pid || !['running', 'starting'].includes(item.status)) return item
+          const memoryUsageBytes = sample.memoryUsageBytes ?? undefined
+          if (item.players === sample.players && item.memoryUsageBytes === memoryUsageBytes) return item
+          changed = true
+          return { ...item, players: sample.players, memoryUsageBytes }
+        })
+        return changed ? next : current
+      })
+    }))
+
     unlisteners.push(subscribeBackendEvent(JOB_PROGRESS_EVENT, (progress) => {
       if (disposed || !progress.instanceId) return
-      setJobProgress((current) => ({
-        ...current,
-        [progress.instanceId as string]: mergeJobProgress(current[progress.instanceId as string], progress),
-      }))
+      setJobProgress(current => recordJobProgress(current, progress))
     }))
 
     unlisteners.push(subscribeBackendEvent(ADD_INSTANCE_CREATED_EVENT, (eventPayload) => {
@@ -470,6 +391,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
 
     unlisteners.push(subscribeBackendEvent(INSTANCE_DELETED_EVENT, (removed) => {
       if (disposed) return
+      delete steamCmdProgressSamplesRef.current[removed.id]
       setInstances((current) => {
         const updated = current.filter((item) => item.id !== removed.id)
         instancesRef.current = updated
@@ -483,11 +405,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
       })
       if (selectedIdRef.current === removed.id) {
         selectedIdRef.current = ''
-        configRevisionRef.current += 1
         setSelectedId('')
-        setConfig(defaultConfig)
-        setMods([])
-        setDirty(false)
       }
     }))
 
@@ -515,6 +433,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
 
   const startInstance = useCallback(async (item: ServerInstance) => {
     try {
+      if (!await ensureSaved(item.id)) return
       const updated = await startInstanceCommand(item.id)
       replaceInstance(updated)
       if (updated.status === 'starting') {
@@ -526,7 +445,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
     } catch (error) {
       messageApi.error(`${item.name} 启动失败：${String(error)}`)
     }
-  }, [messageApi, refreshLogs, replaceInstance])
+  }, [ensureSaved, messageApi, refreshLogs, replaceInstance])
 
   const submitStopRequests = useCallback(async (items: ServerInstance[]) => {
     let submitted = 0
@@ -539,6 +458,8 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
         continue
       }
       try {
+        // 未完成的输入不应阻止用户紧急停服，保留草稿供停服后继续处理。
+        if (action === 'stop' && item.id === selectedIdRef.current) await flush()
         const updated = await stopConfirmedInstance(item.id)
         replaceInstance(updated)
         if (action === 'cancelUpdate') {
@@ -570,7 +491,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
       messageApi.success(`已向 ${submitted} 台服务器发送停止请求，后台继续处理`)
     }
     await refreshLogs().catch(error => messageApi.warning(`刷新日志失败：${String(error)}`))
-  }, [messageApi, refreshLogs, replaceInstance])
+  }, [flush, messageApi, refreshLogs, replaceInstance])
 
   const confirmStopInstances = useCallback((items: ServerInstance[]) => {
     if (!items.length) return
@@ -589,174 +510,47 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
 
   const stopInstance = useCallback((item: ServerInstance) => confirmStopInstances([item]), [confirmStopInstances])
 
-  const beginConfigOperation = useCallback((instanceId: string, kind: ConfigOperationKind) => {
-    if (configOperationRef.current) return null
-    const operation: ConfigOperation = {
-      id: ++configOperationSequenceRef.current,
-      instanceId,
-      kind,
-    }
-    configOperationRef.current = operation
-    setConfigOperation(operation)
-    return operation
-  }, [])
-
-  const finishConfigOperation = useCallback((operation: ConfigOperation) => {
-    if (configOperationRef.current?.id !== operation.id) return
-    configOperationRef.current = null
-    setConfigOperation((current) => current?.id === operation.id ? null : current)
-  }, [])
-
-  const refreshLogsAfterConfigOperation = useCallback(async () => {
-    try {
-      await refreshLogs()
-    } catch (error) {
-      messageApi.warning(`配置操作已完成，但刷新日志失败：${String(error)}`)
-    }
-  }, [messageApi, refreshLogs])
-
-  const refreshSavedDraft = useCallback(async (id: string, revision: number, submittedMods: ModItem[]) => {
-    const stored = await getInstanceConfig(id)
-    if (selectedIdRef.current !== id) return
-    savedConfigRef.current = stored
-    savedModsRef.current = submittedMods
-    if (configRevisionRef.current !== revision) return
-    setConfig(enforceRequiredRconConfig({ ...defaultConfig, ...stored }))
-    setDetails({})
-    setDirty(false)
-  }, [])
-
-  const prepareConfig = useCallback(() => {
-    const next = enforceRequiredRconConfig(config)
-    const problem = draftValidationError(next, details)
-    if (problem) {
-      messageApi.warning(problem)
-      return null
-    }
-    return { ...next, sessionName: next.sessionName.trim() }
-  }, [config, details, messageApi])
-
-  const saveConfig = useCallback(async () => {
-    if (!selected || !draftReady) return
-    if (configOperationRef.current || applyConfirmationOpenRef.current) {
-      messageApi.warning('已有配置操作正在进行，请等待当前操作完成')
-      return
-    }
-    const nextConfig = prepareConfig()
-    if (!nextConfig) return
-    const targetInstanceId = selected.id
-    const submittedRevision = configRevisionRef.current
-    const operation = beginConfigOperation(targetInstanceId, 'save')
-    if (!operation) return
-    try {
-      const updated = await submitInstanceConfig('save_instance_config', targetInstanceId, nextConfig, mods, details, configEditorId)
-      replaceInstance(updated)
-      await refreshSavedDraft(targetInstanceId, submittedRevision, mods)
-      await refreshLogsAfterConfigOperation()
-      messageApi.success('实例配置已保存并写入文件')
-    } catch (error) {
-      messageApi.error(`保存实例配置失败：${String(error)}`)
-    } finally {
-      finishConfigOperation(operation)
-    }
-  }, [beginConfigOperation, details, draftReady, finishConfigOperation, messageApi, mods, prepareConfig, refreshLogsAfterConfigOperation, refreshSavedDraft, replaceInstance, selected])
-
-  const applyConfig = useCallback(() => {
-    if (!selected || !draftReady) return
-    if (configOperationRef.current || applyConfirmationOpenRef.current) {
-      messageApi.warning('已有配置操作正在进行，请等待当前操作完成')
-      return
-    }
-    if (selectedLifecycleBusy) {
-      messageApi.warning('实例正在执行生命周期任务，请等待当前操作完成')
-      return
-    }
-    const nextConfig = prepareConfig()
-    if (!nextConfig) return
-    const targetInstance = selected
-    const submittedRevision = configRevisionRef.current
-    applyConfirmationOpenRef.current = true
-    setApplyConfirmationOpen(true)
+  const restart = useCallback(() => {
+    if (!editorInstance || !draft || restarting || busy) return
+    const target = editorInstance
+    const running = target.status === 'running'
     modal.confirm({
-      title: `保存并应用 ${targetInstance.name}？`,
+      title: running ? `重启 ${target.name}？` : `启动 ${target.name}？`,
       icon: <ReloadOutlined className="confirm-blue-icon" />,
-      content: targetInstance.status === 'running' ? '当前实例会先保存世界并完全停止，再写入配置并重新启动。' : '将先确认旧服务端进程已停止，再写入配置并启动实例。',
-      okText: targetInstance.status === 'running' ? '保存并重启' : '保存并启动',
+      content: running ? '将按停服设置保存世界，待当前进程退出后使用最新配置启动。' : '实例当前已停止，将使用最新配置启动。',
+      okText: running ? '重启' : '启动',
       cancelText: '取消',
-      afterClose: () => {
-        applyConfirmationOpenRef.current = false
-        setApplyConfirmationOpen(false)
-      },
-      onCancel: () => {
-        applyConfirmationOpenRef.current = false
-        setApplyConfirmationOpen(false)
-      },
       onOk: async () => {
-        applyConfirmationOpenRef.current = false
-        setApplyConfirmationOpen(false)
-        const operation = beginConfigOperation(targetInstance.id, 'apply')
-        if (!operation) {
-          messageApi.warning('已有配置操作正在进行，请等待当前操作完成')
-          return
-        }
+        if (selectedIdRef.current !== target.id) return
+        setRestarting(true)
         try {
-          const updated = await submitInstanceConfig('apply_instance_config', targetInstance.id, nextConfig, mods, details, configEditorId)
+          if (!await ensureSaved(target.id)) return
+          const updated = await restartConfirmedInstance(target.id)
           replaceInstance(updated)
-          await refreshSavedDraft(targetInstance.id, submittedRevision, mods)
-          await refreshLogsAfterConfigOperation()
-          messageApi.success(targetInstance.status === 'running' ? '配置已保存，旧实例已停止并开始重新启动' : '配置已保存，实例已开始启动')
+          messageApi.success(running ? '实例已开始重启' : '实例已开始启动')
         } catch (error) {
-          messageApi.error(`应用并重启失败：${String(error)}`)
+          messageApi.error(`重启失败：${String(error)}`)
         } finally {
-          finishConfigOperation(operation)
+          setRestarting(false)
         }
       },
     })
-  }, [beginConfigOperation, details, draftReady, finishConfigOperation, messageApi, modal, mods, prepareConfig, refreshLogsAfterConfigOperation, refreshSavedDraft, replaceInstance, selected, selectedLifecycleBusy])
-
-  const updateDetails = useCallback((changes: InstanceDetailsEdits) => {
-    configRevisionRef.current += 1
-    setDetails(current => ({ ...current, ...changes }))
-    setDirty(true)
-  }, [])
-
-  const updateConfig = useCallback(<K extends keyof ServerConfig>(key: K, value: ServerConfig[K]) => {
-    configRevisionRef.current += 1
-    setConfig((current) => enforceRequiredRconConfig({ ...current, [key]: key === 'rconEnabled' ? true : value }))
-    setDirty(true)
-  }, [])
-
-  const adoptConfig = useCallback((adopted: ServerConfig, adoptedMods: ModItem[]) => {
-    configRevisionRef.current += 1
-    setConfig(enforceRequiredRconConfig(adopted))
-    setMods(adoptedMods)
-    setDirty(true)
-  }, [])
-
-  const handleModsChange = useCallback((next: ModItem[]) => {
-    configRevisionRef.current += 1
-    setMods(next)
-    setDirty(true)
-  }, [])
+  }, [editorInstance, draft, restarting, busy, modal, ensureSaved, replaceInstance, messageApi])
 
   const handleCheckModUpdates = useCallback(async () => {
-    const instanceId = selectedIdRef.current
-    const loadSequence = configLoadSequence.current
-    const isCurrentDraft = () => selectedIdRef.current === instanceId && configLoadSequence.current === loadSequence
+    if (!draft) return
     setCheckingMods(true)
     try {
-      const checked = await checkModUpdates(mods)
-      if (!isCurrentDraft()) return
-      configRevisionRef.current += 1
-      setMods(checked)
-      setDirty(true)
+      const checked = await checkModUpdates(draft.mods)
+      if (!isCurrent(draft)) return
+      updateMods(checked)
       messageApi.success('MOD 列表已完成本地校验')
     } catch (error) {
-      if (isCurrentDraft()) messageApi.error(`MOD 检查失败：${String(error)}`)
+      if (isCurrent(draft)) messageApi.error(`MOD 检查失败：${String(error)}`)
     } finally {
       setCheckingMods(false)
     }
-  }, [messageApi, mods])
+  }, [draft, isCurrent, updateMods, messageApi])
 
   const openAddInstanceWindow = useCallback(async () => {
     try {
@@ -802,7 +596,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
     } catch (error) {
       messageApi.error(`无法打开添加实例窗口：${String(error)}`)
     }
-  }, [childWindowBackgroundColor, globalSettings.serverStoragePath, instances, messageApi])
+  }, [childWindowBackgroundColor, globalSettings.serverStoragePath, instances.length, messageApi])
 
   const openSettingsWindow = () => {
     if (!isTauriRuntime()) {
@@ -889,6 +683,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
 
   const exportSelected = async () => {
     try {
+      if (!await ensureSaved()) return
       const result = await exportInstanceConfig(selectedRows.map(String))
       messageApi.success(
         isTauriRuntime()
@@ -902,6 +697,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
 
   const exportAll = async () => {
     try {
+      if (!await ensureSaved()) return
       const result = await exportCluster()
       messageApi.success(
         isTauriRuntime()
@@ -1034,11 +830,6 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
             delete next[removed.id]
             return next
           })
-          if (selectedId === removed.id) {
-            setConfig(defaultConfig)
-            setMods([])
-            setDirty(false)
-          }
           await refreshLogs()
           messageApi.success(`${removed.name} 已从管理器删除，服务器文件未删除`)
           askOpenDeletedInstanceDirectory(removed)
@@ -1047,7 +838,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
         }
       },
     })
-  }, [askOpenDeletedInstanceDirectory, loadInstances, messageApi, modal, refreshLogs, selectedId])
+  }, [askOpenDeletedInstanceDirectory, loadInstances, messageApi, modal, refreshLogs])
 
   const batchMenu = useMemo<MenuProps>(() => ({
     items: [
@@ -1055,8 +846,9 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
       { key: 'backup', label: '备份所选', icon: <DatabaseOutlined /> },
       { key: 'refresh', label: '刷新所选状态', icon: <ReloadOutlined /> },
     ],
-    onClick: ({ key }) => {
+    onClick: async ({ key }) => {
       if (key === 'install') {
+        if (selectedItems.some(item => item.id === selectedIdRef.current) && !await ensureSaved()) return
         void enqueueInstanceUpdates(selectedItems.map(item => item.id)).then(errors => {
           const accepted = selectedItems.length - errors.length
           if (accepted) messageApi.success(`已提交 ${accepted} 个安装/更新任务`)
@@ -1072,18 +864,28 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
       }).then(() => messageApi.success('所选实例备份完成')).catch((error) => messageApi.error(`批量备份失败：${String(error)}`))
       if (key === 'refresh') void refreshSelectedStatus()
     },
-  }), [selectedItems, messageApi, refreshLogs, refreshSelectedStatus, runForSelected])
+  }), [selectedItems, ensureSaved, messageApi, refreshLogs, refreshSelectedStatus, runForSelected])
 
-  const selectInstanceInTable = useCallback((id: string) => {
+  const selectInstanceInTable = useCallback(async (id: string) => {
+    const request = ++selectionRequest.current
+    if (id === selectedIdRef.current || !await ensureSaved() || request !== selectionRequest.current) return
+    if (!instancesRef.current.some(item => item.id === id)) return
     selectedIdRef.current = id
     setSelectedId(id)
-  }, [])
+  }, [ensureSaved])
 
   const createInstanceBackupFromTable = useCallback((item: ServerInstance) => {
     void createBackup(item.id)
       .then((backup) => messageApi.success(`备份已创建：${backup.path}`))
       .catch((error) => messageApi.error(`创建备份失败：${String(error)}`))
   }, [messageApi])
+
+  const configDirectory = selected
+    ? `${selected.installPath}\\ShooterGame\\Saved\\Config\\WindowsServer`
+    : globalSettings.serverStoragePath
+  const saveStatus = !draft ? '' : draft.error ? '未保存' : editor.saving ? '正在保存…'
+    : draft.dirty ? (editor.busy ? '任务结束后自动保存' : '等待自动保存…')
+      : draft.baseline.pendingRestart ? '已保存，待重启' : '已自动保存'
 
   const closeWebDialog = useCallback(() => setWebDialog(null), [])
   const closeFileManager = useCallback(() => setWebFileManagerInstance(null), [])
@@ -1096,8 +898,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
         <div className="topbar__actions" data-tauri-drag-region="false">
           <Button icon={<PlayCircleFilled />} disabled={selectedRows.length === 0} onClick={() => void runForSelected((item) => startInstance(item))}>启动所选</Button>
           <Button danger icon={<StopFilled />} disabled={selectedRows.length === 0} onClick={() => confirmStopInstances(selectedItems)}>停止所选</Button>
-          <Button icon={<SaveOutlined />} loading={savingConfig} disabled={!draftReady || configOperationBusy || applyConfirmationOpen} onClick={() => void saveConfig()}>保存配置</Button>
-          <Button className="apply-button" icon={<ReloadOutlined />} loading={applyingConfig} disabled={!draftReady || configOperationBusy || applyConfirmationOpen || selectedLifecycleBusy} onClick={applyConfig}>应用并重启</Button>
+          <Button className="apply-button" icon={<ReloadOutlined />} loading={restarting} disabled={!draft || !!draft.error || editor.busy} onClick={restart}>重启</Button>
           <Button icon={<SettingOutlined />} aria-label="全局设置" onClick={openSettingsWindow} />
         </div>
       </header>
@@ -1143,36 +944,39 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
           </Splitter.Panel>
 
           <Splitter.Panel className="config-column" min="20%">
-            {selected && configLoad.id === selected.id && configLoad.error ? (
+            {selected && editor.loadingError ? (
               <section className="surface config-panel">
-                <Empty description={`加载实例配置失败：${configLoad.error}`}>
-                  <Button onClick={() => void loadInstanceDetails(selected.id)}>重新加载</Button>
+                <Empty description={`加载实例配置失败：${editor.loadingError}`}>
+                  <Button onClick={reloadEditor}>重新加载</Button>
                 </Empty>
               </section>
-            ) : selected && !draftReady ? <PanelLoading /> : selected ? (
+            ) : selected && !draft ? <PanelLoading /> : editorInstance && draft ? (
               <Suspense fallback={<PanelLoading />}>
                 <ConfigPanel
-                  key={selected.id}
+                  key={editorInstance.id}
                   navigation={configNavigation.current}
-                  instance={selected}
-                  details={details}
-                  onDetailsChange={updateDetails}
-                  config={config}
-                  mods={mods}
-                  dirty={dirty}
-                  baseline={savedConfigRef.current}
-                  savedMods={savedModsRef.current}
-                  onAdopt={adoptConfig}
+                  instance={editorInstance}
+                  details={draft.details}
+                  onDetailsChange={editor.updateDetails}
+                  config={draft.config}
+                  mods={draft.mods}
+                  saveStatus={saveStatus}
+                  saveError={draft.error}
+                  conflict={draft.conflict}
+                  onRetry={editor.retry}
+                  onReload={reloadEditor}
+                  baseline={draft.baseline.config}
+                  savedMods={draft.baseline.mods}
+                  onAdopt={editor.adopt}
                   language={globalSettings.language}
                   curseforgeApiKeyConfigured={globalSettings.curseforgeApiKeyConfigured}
-                  onConfigChange={updateConfig}
-                  onModsChange={handleModsChange}
-                  onSave={saveConfig}
-                  onApply={applyConfig}
+                  onConfigChange={editor.updateConfig}
+                  onModsChange={editor.updateMods}
+                  onRestart={restart}
                   onCheckModUpdates={handleCheckModUpdates}
                   checkingMods={checkingMods}
-                  configOperation={configOperation?.instanceId === selected.id ? configOperation.kind : null}
-                  actionsDisabled={configOperationBusy || applyConfirmationOpen || selectedLifecycleBusy}
+                  restarting={restarting}
+                  actionsDisabled={editor.busy || restarting}
                 />
               </Suspense>
             ) : (
@@ -1219,7 +1023,10 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
 
       <footer className="app-footer">
         <Text type="secondary">{appVersionLabel}</Text>
-        <div><span>▣ 上次保存：{dirty ? '存在未保存修改' : '已同步'}</span><span>▧ 配置目录：{selected ? `${selected.installPath}\\ShooterGame\\Saved\\Config\\WindowsServer` : globalSettings.serverStoragePath}</span></div>
+        <div>
+          {draft && <span>▣ 实例配置　{saveStatus}</span>}
+          <span className="app-footer__directory" title={configDirectory}>▧ 配置目录：{configDirectory}</span>
+        </div>
       </footer>
     </div>
   )

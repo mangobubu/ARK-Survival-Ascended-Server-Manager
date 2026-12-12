@@ -5,7 +5,7 @@ import {
   SendOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons'
-import { Button, Empty, Flex, Input, message, Pagination, Space, Tag, Typography } from 'antd'
+import { Button, Empty, Flex, Input, message, Space, Tag, Typography } from 'antd'
 import { clearRconHistory, executeRconCommand, queryRconHistory } from './backendApi'
 import LogCopyButton from './LogCopyButton'
 import { RCON_COMMANDS, normalizeRconInput, type RconCommandDoc } from './rconCommands'
@@ -22,7 +22,6 @@ interface RconWindowProps {
 const categoryOrder: RconCommandDoc['category'][] = ['状态查询', '服务器公告', '运维控制', '玩家管理']
 
 const logTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hour12: false })
-const pageSize = 100
 
 function statusText(status?: ServerStatus) {
   const labels: Record<ServerStatus, string> = {
@@ -61,42 +60,81 @@ function commandToneColor(tone?: RconCommandDoc['tone']) {
   return 'blue'
 }
 
-const RconLogPanel = memo(function RconLogPanel({ logs, error, loading }: { logs: RconEntry[], error: string, loading: boolean }) {
+async function copyHistory(instanceId: string, end: RconCursor) {
+  const lines: string[] = []
+  let cursor: RconCursor | undefined
+  do {
+    const batch = await queryRconHistory(instanceId, cursor)
+    if (batch.cursor.generation !== end.generation || (cursor && batch.reset)) {
+      throw new Error('历史已清空，请重新复制')
+    }
+    for (const line of batch.entries) {
+      lines.push(`[${logTime.format(line.timestamp)}] ${logKindLabel(line.kind)} ${line.message}`)
+    }
+    cursor = batch.cursor
+    if (!batch.hasMore) break
+  } while (cursor.offset < end.offset)
+  return lines.join('\n')
+}
+
+const RconLogPanel = memo(function RconLogPanel({ instanceId, latest, error }: {
+  instanceId: string
+  latest: RconHistoryPage | null
+  error: string
+}) {
   const logRef = useRef<HTMLDivElement>(null)
-  const [selectedPage, setSelectedPage] = useState<number | null>(null)
-  const lastPage = Math.max(1, Math.ceil(logs.length / pageSize))
-  const page = Math.min(selectedPage ?? lastPage, lastPage)
-  const start = (page - 1) * pageSize
+  const [older, setOlder] = useState<RconHistoryPage | null>(null)
+  const [paging, setPaging] = useState(false)
+  const [pageError, setPageError] = useState('')
+  const page = older ?? latest
+  const logs = page?.entries ?? []
+  async function browse(cursor: RconCursor, direction: 'before' | 'after') {
+    setPaging(true)
+    setPageError('')
+    try {
+      const result = await queryRconHistory(instanceId, cursor, direction)
+      setOlder(result.reset || !result.entries.length || (direction === 'after' && !result.hasMore) ? null : result)
+    } catch (reason) {
+      setPageError(`历史翻页失败：${String(reason)}`)
+    } finally {
+      setPaging(false)
+    }
+  }
   useEffect(() => {
     const panel = logRef.current
-    if (panel) panel.scrollTop = selectedPage === null ? panel.scrollHeight : 0
-  }, [page, selectedPage, selectedPage === null ? logs.length : 0])
+    if (panel) panel.scrollTop = older ? 0 : panel.scrollHeight
+  }, [older, page?.entries])
 
   return (
     <section className="rcon-panel rcon-log-panel">
       <div className="rcon-panel__title">
         <span><ThunderboltOutlined /> RCON日志</span>
-        <small>{logs.length}</small>
+        <small>{older ? '历史' : '最近'} {logs.length} 条</small>
       </div>
       <LogCopyButton
         logName="RCON 日志"
         disabled={logs.length === 0}
-        getText={() => logs.map((line) => `[${logTime.format(line.timestamp)}] ${logKindLabel(line.kind)} ${line.message}`).join('\n')}
+        getText={() => latest ? copyHistory(instanceId, latest.cursor) : ''}
       />
-      {error && <Text type="danger" role="alert">{error}</Text>}
+      {(error || pageError) && <Text type="danger" role="alert">{error || pageError}</Text>}
       <div className="rcon-log themed-scrollbar" ref={logRef}>
         {logs.length === 0 ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={loading ? '正在读取 RCON 历史…' : '暂无 RCON 日志'} />
-        ) : logs.slice(start, start + pageSize).map((line, index) => (
-          <div className={`rcon-log-line rcon-log-line--${line.kind}`} key={start + index}>
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={!latest && !error ? '正在读取 RCON 历史…' : '暂无 RCON 日志'} />
+        ) : logs.map((line, index) => (
+          <div className={`rcon-log-line rcon-log-line--${line.kind}`} key={index}>
             <span>[{logTime.format(line.timestamp)}]</span>
             <b>{logKindLabel(line.kind)}</b>
             <pre>{line.message}</pre>
           </div>
         ))}
       </div>
-      {lastPage > 1 && <Pagination className="rcon-log-pages" size="small" current={page} total={logs.length}
-        pageSize={pageSize} showSizeChanger={false} onChange={next => setSelectedPage(next === lastPage ? null : next)} />}
+      {(page?.before || older) && (
+        <Space className="rcon-log-pages">
+          <Button size="small" disabled={paging || !page?.before} onClick={() => page?.before && void browse(page.before, 'before')}>更早记录</Button>
+          <Button size="small" disabled={paging || !older} onClick={() => older && void browse(older.cursor, 'after')}>更新记录</Button>
+          <Button size="small" disabled={paging || !older} onClick={() => { setPageError(''); setOlder(null) }}>回到最新</Button>
+        </Space>
+      )}
     </section>
   )
 })
@@ -149,7 +187,6 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
   const [commandFocused, setCommandFocused] = useState(false)
   const [sending, setSending] = useState(false)
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(0)
-  const [logs, setLogs] = useState<RconEntry[]>([])
   const [history, setHistory] = useState<RconHistoryPage | null>(null)
   const [historyError, setHistoryError] = useState('')
   const [clearing, setClearing] = useState(false)
@@ -159,7 +196,6 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
 
   useEffect(() => {
     cursor.current = undefined
-    setLogs([])
     setHistory(null)
     setHistoryError(instanceId ? '' : '缺少实例 ID，无法读取 RCON 历史。')
   }, [instanceId])
@@ -169,21 +205,26 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
     if (!instanceId) return undefined
     let timer: number
     async function read() {
-      let delay = 2000
       try {
-        const result = await queryRconHistory(instanceId, cursor.current)
+        const result = await queryRconHistory(instanceId, cursor.current, 'latest')
         if (!alive) return
         cursor.current = result.cursor
-        setHistory(result)
+        setHistory(previous => {
+          if (!previous || result.reset) return result
+          if (result.entries.length) {
+            const keep = result.keepPrevious ?? 0
+            const retained = keep ? previous.entries.slice(-keep) : []
+            return { ...result, entries: retained.concat(result.entries) }
+          }
+          if (previous.connected === result.connected && previous.status === result.status
+            && previous.name === result.name && previous.rconPort === result.rconPort) return previous
+          return { ...result, entries: previous.entries, before: previous.before }
+        })
         setHistoryError('')
-        if (result.reset || result.entries.length) {
-          setLogs(prior => result.reset ? result.entries : prior.concat(result.entries))
-        }
-        if (result.hasMore) delay = 0
       } catch (error) {
         if (alive) setHistoryError(`读取 RCON 历史失败：${String(error)}`)
       }
-      if (alive) timer = window.setTimeout(read, delay)
+      if (alive) timer = window.setTimeout(read, 2000)
     }
     void read()
     return () => {
@@ -318,7 +359,7 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
 
       <main className="rcon-layout">
         <section className="rcon-left">
-          <RconLogPanel key={history?.cursor.generation} logs={logs} error={historyError} loading={!history && !historyError} />
+          <RconLogPanel key={history?.cursor.generation} instanceId={instanceId} latest={history} error={historyError} />
 
           <section className="rcon-panel rcon-command-panel">
             <div className="rcon-panel__title">
@@ -357,7 +398,7 @@ export default function RconWindow({ instanceId: propInstanceId, name: propName,
               <div className="rcon-command-actions">
                 <Text type="secondary">历史记录按实例保存在管理器主机上。</Text>
                 <Space>
-                  <Button icon={<ClearOutlined />} disabled={logs.length === 0} loading={clearing} onClick={() => void clearHistory()}>清空日志</Button>
+                  <Button icon={<ClearOutlined />} disabled={!history?.entries.length} loading={clearing} onClick={() => void clearHistory()}>清空日志</Button>
                   <Button type="primary" icon={<SendOutlined />} loading={sending} disabled={!canSend} onClick={() => void sendCommand()}>发送命令</Button>
                 </Space>
               </div>

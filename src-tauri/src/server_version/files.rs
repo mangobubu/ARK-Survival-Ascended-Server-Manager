@@ -5,6 +5,7 @@ use std::{
 
 use crate::{
     ark_config::{asa_server_executable, server_binary_dir},
+    file_cache::{FileCache, FileStamp},
     models::{ASA_DEDICATED_SERVER_APP_ID, ServerInstance},
     server_log::read_recent_file_text,
 };
@@ -30,12 +31,30 @@ pub(crate) fn server_appmanifest_path(install_path: &Path) -> PathBuf {
 }
 
 pub(crate) fn read_installed_server_version(install_path: &Path) -> Option<String> {
+    // 安装完成、启动校验时直接读盘，列表展示才复用版本缓存。
+    installed_version(install_path, None)
+}
+
+fn read_version_file(
+    path: &Path,
+    cache: Option<&FileCache<String>>,
+    read: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    match cache {
+        Some(cache) => cache.get_or_read(path, FileStamp::read(path)?, read),
+        None => read(),
+    }
+}
+
+fn installed_version(install_path: &Path, cache: Option<&FileCache<String>>) -> Option<String> {
     let executable = asa_server_executable(install_path);
     #[cfg(windows)]
-    if let Some(version) = super::executable::read_ark_version(&executable) {
+    if let Some(version) = read_version_file(&executable, cache, || {
+        super::executable::read_ark_version(&executable)
+    }) {
         return Some(version);
     }
-    read_known_server_version_file(install_path).or_else(|| {
+    read_known_server_version_file(install_path, cache).or_else(|| {
         let installed_at = executable
             .metadata()
             .ok()
@@ -44,14 +63,20 @@ pub(crate) fn read_installed_server_version(install_path: &Path) -> Option<Strin
     })
 }
 
-pub(crate) fn with_current_server_version(mut instance: ServerInstance) -> ServerInstance {
-    instance.server_version = read_installed_server_version(Path::new(&instance.install_path))
+pub(crate) fn with_current_server_version(
+    mut instance: ServerInstance,
+    cache: &FileCache<String>,
+) -> ServerInstance {
+    instance.server_version = installed_version(Path::new(&instance.install_path), Some(cache))
         .or_else(|| normalize_server_version_value(&instance.server_version))
         .unwrap_or_default();
     instance
 }
 
-fn read_known_server_version_file(install_path: &Path) -> Option<String> {
+fn read_known_server_version_file(
+    install_path: &Path,
+    cache: Option<&FileCache<String>>,
+) -> Option<String> {
     let binary_dir = server_binary_dir(install_path);
     [
         binary_dir.join("ArkAscendedServer.version"),
@@ -61,19 +86,18 @@ fn read_known_server_version_file(install_path: &Path) -> Option<String> {
     ]
     .into_iter()
     .find_map(|path| {
-        if !path.is_file() {
-            return None;
-        }
-        read_recent_file_text(&path, SERVER_VERSION_SCAN_BYTES)
-            .ok()
-            .and_then(|content| {
-                let text = content.trim();
-                if text.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
-                    normalize_server_version_value(text)
-                } else {
-                    parse_asa_server_version(text)
-                }
-            })
+        read_version_file(&path, cache, || {
+            read_recent_file_text(&path, SERVER_VERSION_SCAN_BYTES)
+                .ok()
+                .and_then(|content| {
+                    let text = content.trim();
+                    if text.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+                        normalize_server_version_value(text)
+                    } else {
+                        parse_asa_server_version(text)
+                    }
+                })
+        })
     })
 }
 

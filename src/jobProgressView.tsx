@@ -83,7 +83,25 @@ export function InstanceJobProgress({ progress }: { progress?: JobProgress }) {
   )
 }
 
-export function mergeJobProgress(previous: JobProgress | undefined, next: JobProgress): JobProgress {
+export function recordJobProgress(
+  current: Record<string, JobProgress>,
+  incoming: JobProgress,
+  fromLog = false,
+) {
+  const id = incoming.instanceId
+  if (!id) return current
+  const previous = current[id]
+  if (fromLog && previous?.phase === 'deployingApi') return current
+  const next = mergeJobProgress(previous, incoming)
+  // 桌面通道和全局事件会投递同一条进度，日志补偿也可能重复已有的显示值。
+  if (previous && previous.phase === next.phase && previous.percent === next.percent
+    && previous.downloadedBytes === next.downloadedBytes && previous.totalBytes === next.totalBytes
+    && previous.bytesPerSecond === next.bytesPerSecond
+    && (fromLog || (previous.message === next.message && previous.detail === next.detail))) return current
+  return { ...current, [id]: next }
+}
+
+function mergeJobProgress(previous: JobProgress | undefined, next: JobProgress): JobProgress {
   if (next.phase === 'preparing' || next.phase === 'deployingApi' || previous?.phase === 'deployingApi') return next
   const previousHasBytes = (previous?.downloadedBytes ?? 0) > 0 || (previous?.totalBytes ?? 0) > 0
   const nextHasBytes = (next.downloadedBytes ?? 0) > 0 || (next.totalBytes ?? 0) > 0

@@ -4,11 +4,10 @@ import { isTauriRuntime } from './runtime'
 import type {
   GlobalSettings,
   InstanceCreatedEvent,
+  InstanceEditorData,
   JobProgress,
   LogClearScope,
   LogLine,
-  ModItem,
-  ServerConfig,
   ServerInstance,
 } from './types'
 import { ADD_INSTANCE_CREATED_EVENT, SETTINGS_CHANGED_EVENT } from './windowEvents'
@@ -19,17 +18,17 @@ export const LOG_LINE_EVENT = 'asa:log-line'
 export const LOGS_CLEARED_EVENT = 'asa:logs-cleared'
 export const LOGS_RESET_EVENT = 'asa:logs-reset'
 export const INSTANCE_STATUS_EVENT = 'asa:instance-status'
+export const INSTANCE_METRICS_EVENT = 'asa:instance-metrics'
+export const BACKEND_RECONNECTED_EVENT = 'asa:backend-reconnected'
 export const JOB_PROGRESS_EVENT = 'asa:job-progress'
 export const INSTANCE_CONFIG_CHANGED_EVENT = 'asa:instance-config-changed'
 export const INSTANCE_DELETED_EVENT = 'asa:instance-deleted'
 export const INSTANCES_CHANGED_EVENT = 'asa:instances-changed'
 
-export interface InstanceConfigChangedEvent {
+export interface InstanceConfigChangedEvent extends InstanceEditorData {
   instanceId: string
   sourceClientId?: string | null
   instance: ServerInstance
-  config: Partial<ServerConfig>
-  mods: ModItem[]
 }
 
 type BackendEventPayloadMap = {
@@ -39,6 +38,7 @@ type BackendEventPayloadMap = {
   [LOGS_CLEARED_EVENT]: LogClearScope
   [LOGS_RESET_EVENT]: Record<string, never>
   [INSTANCE_STATUS_EVENT]: ServerInstance
+  [INSTANCE_METRICS_EVENT]: Array<Pick<ServerInstance, 'id' | 'pid' | 'players'> & { memoryUsageBytes: number | null }>
   [JOB_PROGRESS_EVENT]: JobProgress
   [INSTANCE_CONFIG_CHANGED_EVENT]: InstanceConfigChangedEvent
   [INSTANCE_DELETED_EVENT]: ServerInstance
@@ -61,7 +61,13 @@ function webEventsUrl() {
 function ensureWebEventSource() {
   if (webEventSource) return webEventSource
   webEventSource = new EventSource(webEventsUrl(), { withCredentials: true })
+  let reconnecting = false
+  webEventSource.onopen = () => {
+    if (reconnecting) window.dispatchEvent(new Event(BACKEND_RECONNECTED_EVENT))
+    reconnecting = false
+  }
   webEventSource.onerror = (error) => {
+    reconnecting = true
     console.error('Web 实时同步连接异常，浏览器会自动重连', error)
   }
   return webEventSource

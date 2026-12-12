@@ -1,8 +1,153 @@
 use super::*;
 use crate::{
-    ark_config, instance_config_commands::write_instance_config,
-    instance_config_import_paths::path_text, models::InstanceConfigDraft,
+    ark_config,
+    instance_config_commands::{
+        apply_pending_config, editor_config, save_editor_config, write_instance_config,
+    },
+    instance_config_import_paths::path_text,
+    models::InstanceConfigDraft,
 };
+
+#[test]
+fn 自动保存写入普通配置并在旧进程退出后应用待重启设置() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(temp.path());
+    let instance = runtime
+        .create_instance(test_payload(&temp.path().join("asa")))
+        .unwrap();
+    let id = &instance.id;
+    runtime
+        .update_instance_status(id, ServerStatus::Running, None)
+        .unwrap();
+    let mut draft = editor_config(&runtime, id).unwrap().draft;
+    draft.config["sessionName"] = json!("自动保存测试");
+    draft.details.description = Some("新备注".into());
+    save_editor_config(&runtime, id, draft).unwrap();
+    let ini = ark_config::config_dir(&instance).join("GameUserSettings.ini");
+    assert!(
+        fs::read_to_string(&ini)
+            .unwrap()
+            .contains("SessionName=自动保存测试")
+    );
+    assert_eq!(runtime.get_instance(id).unwrap().description, "新备注");
+    let mut draft = editor_config(&runtime, id).unwrap().draft;
+    let old = draft.config["adminPassword"].clone();
+    draft.config["adminPassword"] = json!("new-test-password");
+    draft.details.map = Some(crate::models::InstanceMapEdit {
+        name: "Aberration".into(),
+        code: "Aberration_WP".into(),
+    });
+    draft.mods = vec![
+        serde_json::from_value(json!({
+            "id":"123","name":"测试","version":"1","size":"","enabled":true,
+        }))
+        .unwrap(),
+    ];
+    save_editor_config(&runtime, id, draft).unwrap();
+    let runtime = AppRuntime::load_directory(temp.path().to_path_buf()).unwrap();
+    let editor = editor_config(&runtime, id).unwrap();
+    assert!(editor.pending_restart);
+    assert_eq!(editor.draft.mods[0].id, "123");
+    let export =
+        crate::import_export::export_instances_for_transfer(&runtime, vec![id.clone()]).unwrap();
+    assert!(!export.content.contains("new-test-password"));
+    let exported: Value = serde_json::from_str(&export.content).unwrap();
+    assert_eq!(
+        exported["instances"][0]["instance"]["mapCode"],
+        "Aberration_WP"
+    );
+    assert_eq!(exported["instances"][0]["mods"][0]["id"], "123");
+    let payload = serde_json::from_value(json!({
+        "name": "待重启配置副本",
+        "map": {"name":"The Island","code":"TheIsland_WP"},
+        "installPath": temp.path().join("copy"),
+    }))
+    .unwrap();
+    let (copy, _) = runtime.duplicate_instance(id, payload).unwrap();
+    assert_eq!(
+        runtime.get_config(&copy.id).unwrap()["adminPassword"],
+        "new-test-password"
+    );
+    assert_eq!(runtime.get_mods(&copy.id).unwrap()[0].id, "123");
+    assert!(runtime.pending_config(&copy.id).unwrap().is_none());
+    assert_eq!(runtime.get_config(id).unwrap()["adminPassword"], old);
+    assert_eq!(
+        runtime.get_instance(id).unwrap().map_code,
+        instance.map_code
+    );
+    assert!(
+        !fs::read_to_string(&ini)
+            .unwrap()
+            .contains("new-test-password")
+    );
+    runtime
+        .set_instance_pid(id, None, ServerStatus::Stopped)
+        .unwrap();
+    apply_pending_config(&runtime, id).unwrap();
+    assert!(!editor_config(&runtime, id).unwrap().pending_restart);
+    assert_eq!(runtime.get_instance(id).unwrap().map_code, "Aberration_WP");
+    assert_eq!(runtime.get_mods(id).unwrap()[0].id, "123");
+    assert!(
+        fs::read_to_string(&ini)
+            .unwrap()
+            .contains("new-test-password")
+    );
+}
+
+#[test]
+fn 仅修改运行中管理员密码也要保留原连接并允许撤销() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(temp.path());
+    let instance = runtime
+        .create_instance(test_payload(&temp.path().join("asa")))
+        .unwrap();
+    let id = &instance.id;
+    runtime
+        .update_instance_status(id, ServerStatus::Running, None)
+        .unwrap();
+    let original = editor_config(&runtime, id).unwrap().draft;
+    let mut edit = original.clone();
+    edit.config["adminPassword"] = json!("deferred-password");
+    save_editor_config(&runtime, id, edit).unwrap();
+    assert!(editor_config(&runtime, id).unwrap().pending_restart);
+    assert_eq!(
+        runtime.get_config(id).unwrap()["adminPassword"],
+        original.config["adminPassword"]
+    );
+    save_editor_config(&runtime, id, original).unwrap();
+    assert!(!editor_config(&runtime, id).unwrap().pending_restart);
+}
+
+#[test]
+fn 待重启配置写入失败仍保留且不会误写其他目录() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(temp.path());
+    let instance = runtime
+        .create_instance(test_payload(&temp.path().join("source")))
+        .unwrap();
+    let id = &instance.id;
+    runtime
+        .update_instance_status(id, ServerStatus::Running, None)
+        .unwrap();
+    let mut draft = editor_config(&runtime, id).unwrap().draft;
+    let target = temp.path().join("next");
+    draft.details.install_path = Some(path_text(&target));
+    save_editor_config(&runtime, id, draft).unwrap();
+    assert!(!target.exists());
+    runtime
+        .set_instance_pid(id, None, ServerStatus::Stopped)
+        .unwrap();
+    fs::write(&target, b"blocked").unwrap();
+    assert!(apply_pending_config(&runtime, id).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"blocked");
+    assert!(editor_config(&runtime, id).unwrap().pending_restart);
+    assert_eq!(
+        runtime.get_instance(id).unwrap().install_path,
+        instance.install_path
+    );
+    runtime.delete_instance(id).unwrap();
+    assert!(runtime.pending_config(id).unwrap().is_none());
+}
 
 fn save_details(
     runtime: &AppRuntime,

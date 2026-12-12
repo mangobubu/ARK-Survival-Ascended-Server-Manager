@@ -6,7 +6,7 @@ import { compareDirectory, type ReloadDraft } from './directoryReloadDiff'
 import type { ImportedServerConfigPreview, ModItem, ServerConfig, ServerInstance } from './types'
 
 interface Props extends ReloadDraft {
-  instance: ServerInstance
+  instance: Pick<ServerInstance, 'map' | 'mapCode' | 'installPath'>
   disabled: boolean
   onAdopt: (config: ServerConfig, mods: ModItem[]) => void
 }
@@ -43,7 +43,7 @@ function ReloadPreview({ instance, config, baseline, mods, savedMods, disabled, 
   return (
     <Modal
       open title="从目录重读" width={740} onCancel={close} onOk={adopt}
-      okText="采用到草稿" cancelText="取消"
+      okText="采用并自动保存" cancelText="取消"
       okButtonProps={{ disabled: disabled || (!selected.length && !diff?.rawChanged) }}
     >
       <p>{instance.installPath}</p>

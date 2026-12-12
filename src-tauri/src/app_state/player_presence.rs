@@ -4,7 +4,7 @@ use crate::{
     rcon_players::RconPlayer,
     server_player_events::{PlayerServerEvent, PlayerServerEventKind},
 };
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PlayerPresenceChanges {
@@ -100,50 +100,46 @@ impl AppRuntime {
     ) -> Result<(crate::models::ServerInstance, Vec<crate::models::LogLine>), String> {
         use crate::{app_logs::push_instance_status_logs, models::ServerStatus};
         let count = players.len() as u32;
-        let mut data = self.lock()?;
-        let index = data
-            .instances
-            .iter()
-            .position(|i| i.id == expected.id)
-            .ok_or_else(|| format!("未找到实例：{}", expected.id))?;
-        let current = &data.instances[index];
-        if current.status != ServerStatus::Running
-            || current.pid != expected.pid
-            || (current.players == count
-                && data
-                    .online_players
-                    .get(&expected.id)
-                    .is_some_and(|p| p.has_rcon_snapshot && p.online == players))
-        {
-            return Ok((current.clone(), vec![]));
-        }
-        let mut next = data.clone();
-        let changes = next
-            .online_players
-            .entry(expected.id.clone())
-            .or_default()
-            .reconcile(players);
-        next.instances[index].players = count;
-        let updated = next.instances[index].clone();
-        let mut logs = Vec::new();
-        for (players, kind) in [
-            (changes.joined, PlayerServerEventKind::Joined),
-            (changes.left, PlayerServerEventKind::Left),
-        ] {
-            for player in players {
-                let event = PlayerServerEvent { player, kind };
-                logs.extend(push_instance_status_logs(
-                    &mut next,
-                    &updated.name,
-                    event.level(),
-                    &event.message(),
-                    None,
-                ));
+        self.update_state(|data| {
+            let index = data
+                .instances
+                .iter()
+                .position(|i| i.id == expected.id)
+                .ok_or_else(|| format!("未找到实例：{}", expected.id))?;
+            let current = &data.instances[index];
+            if current.status != ServerStatus::Running
+                || current.pid != expected.pid
+                || (current.players == count
+                    && data
+                        .online_players
+                        .get(&expected.id)
+                        .is_some_and(|p| p.has_rcon_snapshot && p.online == players))
+            {
+                return Ok((current.clone(), vec![]));
             }
-        }
-        crate::app_persistence::write_data(&self.data_dir, &next)?;
-        *data = next;
-        Ok((updated, logs))
+            let next = Arc::make_mut(data);
+            let presence = next.online_players.entry(expected.id.clone()).or_default();
+            let changes = Arc::make_mut(presence).reconcile(players);
+            next.instances[index].players = count;
+            let updated = next.instances[index].clone();
+            let mut logs = Vec::new();
+            for (players, kind) in [
+                (changes.joined, PlayerServerEventKind::Joined),
+                (changes.left, PlayerServerEventKind::Left),
+            ] {
+                for player in players {
+                    let event = PlayerServerEvent { player, kind };
+                    logs.extend(push_instance_status_logs(
+                        next,
+                        &updated.name,
+                        event.level(),
+                        &event.message(),
+                        None,
+                    ));
+                }
+            }
+            Ok((updated, logs))
+        })
     }
 
     #[cfg(test)]
@@ -152,34 +148,36 @@ impl AppRuntime {
         id: &str,
         players: Vec<RconPlayer>,
     ) -> Result<PlayerPresenceChanges, String> {
-        let mut data = self.lock()?;
-        let presence = data.online_players.entry(id.to_string()).or_default();
-        if presence.has_rcon_snapshot && presence.online == players {
-            return Ok(PlayerPresenceChanges::default());
-        }
-        let changes = presence.reconcile(players);
-        drop(data);
-        self.persist()?;
-        Ok(changes)
+        self.persist_change(|data| {
+            let presence = data.online_players.entry(id.to_string()).or_default();
+            if presence.has_rcon_snapshot && presence.online == players {
+                return Ok(PlayerPresenceChanges::default());
+            }
+            Ok(Arc::make_mut(presence).reconcile(players))
+        })
     }
 
     pub(crate) fn clear_online_players(&self, id: &str) -> Result<Vec<RconPlayer>, String> {
-        let removed = self.lock()?.online_players.remove(id);
-        if let Some(presence) = removed {
-            self.persist()?;
-            return Ok(presence.online);
-        }
-        Ok(Vec::new())
+        self.update_state(|data| {
+            if !data.online_players.contains_key(id) {
+                return Ok(Vec::new());
+            }
+            Ok(Arc::make_mut(data)
+                .online_players
+                .remove(id)
+                .map(|p| Arc::unwrap_or_clone(p).online)
+                .unwrap_or_default())
+        })
     }
 
     #[cfg(test)]
     fn record_player_log_event(&self, id: &str, event: &PlayerServerEvent) -> Result<bool, String> {
-        Ok(self
-            .lock()?
-            .online_players
-            .entry(id.to_string())
-            .or_default()
-            .record_log(event))
+        self.persist_change(|data| {
+            Ok(
+                Arc::make_mut(data.online_players.entry(id.to_string()).or_default())
+                    .record_log(event),
+            )
+        })
     }
 }
 

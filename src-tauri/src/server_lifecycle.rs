@@ -87,20 +87,28 @@ async fn start_instance_task_with_config_state(
     {
         return Err(format!("{} 仍有关联进程，无法重复启动", instance.name));
     }
-    let config = normalize_required_rcon_config(runtime.get_config(&instance_id)?)?;
-    let mods = runtime.get_mods(&instance_id)?;
     let instance = if save_current_config {
+        let draft = match runtime.pending_config(&instance_id)? {
+            Some(draft) => draft,
+            None => InstanceConfigDraft::new(
+                runtime.get_config(&instance_id)?,
+                runtime.get_mods(&instance_id)?,
+                None,
+            ),
+        };
         instance_config_commands::save_config_for_runtime(
             &app,
             &runtime,
             &instance_id,
-            InstanceConfigDraft::new(config.clone(), mods.clone(), None),
+            draft,
             None,
             emit_instance_log,
         )?
     } else {
         instance
     };
+    let config = normalize_required_rcon_config(runtime.get_config(&instance_id)?)?;
+    let mods = runtime.get_mods(&instance_id)?;
     let server = ark_config::server_executable(&instance).ok_or_else(|| {
         format!(
             "未找到 ASA 服务端可执行文件，请先安装/更新实例：{}",

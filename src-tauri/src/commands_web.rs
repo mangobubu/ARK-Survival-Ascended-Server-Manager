@@ -55,6 +55,10 @@ pub(crate) async fn handle_web_invoke(
             support::to_json(crate::host_network::list_host_network_interfaces().await?)
         }
         "get_instance_config" => config::get_instance_config(&runtime, &args),
+        "get_instance_editor" => support::to_json(crate::instance_config_commands::editor_config(
+            &runtime,
+            &support::required_arg::<String>(&args, "instanceId")?,
+        )?),
         "get_instance_mods" => config::get_instance_mods(&runtime, &args),
         "save_instance_config" => config::save_instance_config(&app, &runtime, &args),
         "apply_instance_config" => config::apply_instance_config(app, runtime, &args).await,
@@ -113,6 +117,7 @@ pub(crate) async fn handle_web_invoke(
             &runtime,
             &support::required_arg::<String>(&args, "instanceId")?,
             support::optional_arg(&args, "cursor")?.as_ref(),
+            support::optional_arg(&args, "direction")?,
         )?),
         "clear_rcon_history" => {
             crate::server_rcon::clear_history(

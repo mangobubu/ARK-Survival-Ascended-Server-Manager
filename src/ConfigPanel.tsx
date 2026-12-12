@@ -1,4 +1,4 @@
-import { memo, startTransition, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ApartmentOutlined,
   ArrowDownOutlined,
@@ -57,7 +57,7 @@ import {
   Field,
   NumberField,
   SectionCard,
-  filterSearchNode,
+  indexSearchNode,
   hasRenderableNode,
   normalizeSearchText,
 } from './configPanelLayout'
@@ -66,6 +66,7 @@ import type {
   CurseForgeModSummary,
   GlobalSettings,
   InstanceDetailsEdits,
+  ItemStackOverride,
   ModItem,
   ServerConfig,
   ServerInstance,
@@ -134,14 +135,75 @@ function ConfigTabs({ tabs, navigation, searching }: { tabs: ConfigTab[]; naviga
   return <Tabs activeKey={activeKey} onChange={selectTab} items={items} />
 }
 
+type IniControls = ReturnType<typeof renderIniFieldGroups>
+
+function SearchableConfigTabs({ getTabs, navigation }: {
+  getTabs: (searching: boolean) => ConfigTab[]
+  navigation: ConfigPanelNavigation
+}) {
+  const [query, setQuery] = useState(() => normalizeSearchText(navigation.search))
+  const timer = useRef<number | undefined>(undefined)
+  const composing = useRef(false)
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  function search(value: string) {
+    navigation.search = value
+    window.clearTimeout(timer.current)
+    const next = normalizeSearchText(value)
+    if (!next) setQuery('')
+    else if (!composing.current) {
+      timer.current = window.setTimeout(() => startTransition(() => setQuery(next)), 100)
+    }
+  }
+
+  const searching = !!query
+  const tabs = useMemo(() => getTabs(searching), [getTabs, searching])
+  const index = useMemo(() => searching
+    ? tabs.map(tab => ({ tab, label: normalizeSearchText(tab.label), match: indexSearchNode(tab.render()) }))
+    : null, [tabs, searching])
+  const filtered = index ? index.map(({ tab, label, match }) => {
+    if (label.includes(query)) return tab
+    const children = match(query)
+    return hasRenderableNode(children) ? { ...tab, render: () => children } : null
+  }).filter((tab): tab is ConfigTab => tab !== null) : tabs
+  const visible = filtered.length ? filtered : [{
+    key: 'config-search-empty', label: '无结果', disabled: true,
+    render: () => <div className="config-panel__search-empty">
+      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的配置项" />
+    </div>,
+  }]
+
+  return <>
+    <div className="config-panel__search">
+      <Input
+        allowClear aria-label="搜索配置项" placeholder="搜索配置项、分组或 INI 参数" prefix={<SearchOutlined />}
+        defaultValue={navigation.search}
+        onCompositionStart={() => { composing.current = true; window.clearTimeout(timer.current) }}
+        onCompositionEnd={event => { composing.current = false; search(event.currentTarget.value) }}
+        onChange={event => search(event.target.value)}
+      />
+      {searching && (
+        <div className="config-panel__search-meta">
+          <span>{filtered.length ? `已筛选 ${filtered.length} 个页签` : '未找到匹配配置'}</span>
+          <span>搜索时自动展开匹配分组</span>
+        </div>
+      )}
+    </div>
+    <ConfigTabs tabs={visible} navigation={navigation} searching={searching} />
+  </>
+}
+
 interface ConfigPanelProps {
   navigation: ConfigPanelNavigation
-  instance: ServerInstance
+  instance: Pick<ServerInstance, 'id' | 'name' | 'map' | 'mapCode' | 'installPath' | 'description' | 'status'>
   details: InstanceDetailsEdits
   onDetailsChange: (changes: InstanceDetailsEdits) => void
   config: ServerConfig
   mods: ModItem[]
-  dirty: boolean
+  saveStatus: string
+  saveError?: string
+  conflict?: boolean
+  onRetry: () => void
+  onReload: () => void
   baseline: Partial<ServerConfig>
   savedMods: ModItem[]
   onAdopt: (config: ServerConfig, mods: ModItem[]) => void
@@ -149,15 +211,19 @@ interface ConfigPanelProps {
   curseforgeApiKeyConfigured: boolean
   onConfigChange: <K extends keyof ServerConfig>(key: K, value: ServerConfig[K]) => void
   onModsChange: (mods: ModItem[]) => void
-  onSave: () => void
-  onApply: () => void
+  onRestart: () => void
   onCheckModUpdates: () => void
   checkingMods?: boolean
-  configOperation?: 'save' | 'apply' | null
+  restarting: boolean
   actionsDisabled?: boolean
 }
 
-export default memo(function ConfigPanel({ navigation, instance, details, onDetailsChange, config, mods, dirty, baseline, savedMods, onAdopt, language, curseforgeApiKeyConfigured, onConfigChange, onModsChange, onSave, onApply, onCheckModUpdates, checkingMods = false, configOperation = null, actionsDisabled = false }: ConfigPanelProps) {
+export default memo(function ConfigPanel({
+  navigation, instance, details, onDetailsChange, config, mods, baseline, savedMods, onAdopt,
+  language, curseforgeApiKeyConfigured, onConfigChange, onModsChange, onCheckModUpdates,
+  saveStatus, saveError, conflict, onRetry, onReload, onRestart, restarting,
+  checkingMods = false, actionsDisabled = false,
+}: ConfigPanelProps) {
   const [messageApi, contextHolder] = message.useMessage()
   const [modDialog, setModDialog] = useState<'manual' | 'catalog' | null>(null)
   const [itemStackModalOpen, setItemStackModalOpen] = useState(false)
@@ -169,7 +235,6 @@ export default memo(function ConfigPanel({ navigation, instance, details, onDeta
   const [modCatalogReload, setModCatalogReload] = useState(0)
   const [selectedCatalogMods, setSelectedCatalogMods] = useState<CurseForgeModSummary[]>([])
   const modRequestSequence = useRef(0)
-  const [configSearch, setConfigSearch] = useState(navigation.search)
   const set = onConfigChange
   const selection = details.map ?? getMapSelection(instance.mapCode, instance.map)
   const draftMap = details.map && resolveMapSelection(details.map)
@@ -179,11 +244,9 @@ export default memo(function ConfigPanel({ navigation, instance, details, onDeta
   const mapName = getInstanceMapDisplay({ map, mapCode }, language).name
   const isAberration = mapCode === 'Aberration_WP'
   const isLostColony = mapCode === 'LostColony_WP'
-  const normalizedConfigSearch = normalizeSearchText(configSearch)
-  const configSearchActive = normalizedConfigSearch.length > 0
   const iniGroups = useMemo(() => groupVisibleIniFields({ map, mapCode }), [map, mapCode])
-  const fields = useMemo(() => renderIniFieldGroups(iniGroups, config, onConfigChange, configSearchActive), [iniGroups, config, onConfigChange, configSearchActive])
-  const itemStackOverrides = config.itemStackOverrides ?? []
+  const itemStackOverrides = useMemo(() => config.itemStackOverrides ?? [], [config.itemStackOverrides])
+  const updateItemOverrides = useCallback((next: ItemStackOverride[]) => set('itemStackOverrides', next), [set])
   const hasItemOverrides = itemStackOverrides.length > 0
   const [itemCatalog, setItemCatalog] = useState<typeof import('./itemStackCatalog')>()
   useEffect(() => {
@@ -308,7 +371,7 @@ export default memo(function ConfigPanel({ navigation, instance, details, onDeta
   }
 
 
-  const renderBasicTab = () => (
+  const renderBasicTab = (fields: IniControls) => (
     <>
       <SectionCard title="实例资料" icon={<SettingOutlined />}>
         <Field label="实例名称" tip="游戏内显示的服务器名称，对应 [SessionSettings] SessionName" wide>
@@ -317,15 +380,15 @@ export default memo(function ConfigPanel({ navigation, instance, details, onDeta
         <Field label="地图" tip="下次启动时使用所选地图。自定义地图需在 MOD 设置中启用相应模组。" wide>
           <ServerMapSelect value={selection} onChange={map => onDetailsChange({ map })} />
         </Field>
-        <Field label="实例目录" tip="保存后在此目录写入配置。服务端程序和存档需自行迁移。" wide>
-          <HostDirectoryInput purpose="instance" value={installPath} onChange={installPath => onDetailsChange({ installPath })} />
+        <Field label="实例目录" tip="手动输入后按回车或移开焦点即可保存。服务端程序和存档需自行迁移。" wide>
+          <HostDirectoryInput commitOnBlur purpose="instance" value={installPath} onChange={installPath => onDetailsChange({ installPath })} />
           {installPath.trim() !== instance.installPath && <Text type="secondary">保存后配置将写入新目录。原有程序和存档留在原目录。</Text>}
         </Field>
         <Field label="备注" wide>
           <Input.TextArea aria-label="备注" rows={2} maxLength={120} value={details.description ?? instance.description} onChange={e => onDetailsChange({ description: e.target.value })} />
         </Field>
         {instance.status === 'running' && (mapCode !== instance.mapCode || installPath.trim() !== instance.installPath) && (
-          <Text type="secondary">实例正在运行。使用“保存并应用重启”即可切换地图或目录，也可以先停服再保存。</Text>
+          <Text type="secondary">地图和目录修改将自动保存，停服后写入新配置。点击「重启」可切换并启动。</Text>
         )}
       </SectionCard>
       <SectionCard title="网络与远程管理" icon={<ApartmentOutlined />}>
@@ -340,7 +403,7 @@ export default memo(function ConfigPanel({ navigation, instance, details, onDeta
         <Field label="观察者密码"><Input.Password value={config.spectatorPassword} onChange={(e) => set('spectatorPassword', e.target.value)} placeholder="留空表示不启用" /></Field>
         <Field label="集群 ID" tip="-clusterid" wide><Input aria-label="集群 ID" value={config.clusterId} onChange={(e) => set('clusterId', e.target.value)} /></Field>
         <Field label="集群共享目录" tip="-ClusterDirOverride 指向同一集群所有实例共用的目录" wide>
-          <HostDirectoryInput purpose="cluster" value={config.clusterDirOverride} onChange={(v) => set('clusterDirOverride', v)} />
+          <HostDirectoryInput commitOnBlur purpose="cluster" value={config.clusterDirOverride} onChange={(v) => set('clusterDirOverride', v)} />
         </Field>
         <Field label="允许跨服传送"><Switch checked={config.crossTransfer} onChange={(v) => set('crossTransfer', v)} /></Field>
       </SectionCard>
@@ -460,12 +523,12 @@ export default memo(function ConfigPanel({ navigation, instance, details, onDeta
         <Field label="启动前更新 MOD"><Switch checked={config.autoUpdateMods} onChange={(v) => set('autoUpdateMods', v)} /></Field>
         <Field label="崩溃后自动重启"><Switch checked={config.restartOnCrash} onChange={(v) => set('restartOnCrash', v)} /></Field>
         <Field label="停止前强制保存"><Switch checked={config.saveOnStop} onChange={(v) => set('saveOnStop', v)} /></Field>
-        <Alert type="info" showIcon title="运行中的实例保存配置后，需要重启才能使大多数参数生效。" />
+        <Alert type="info" showIcon title="配置会自动保存。运行中的实例需要重启才能使大多数参数生效。" />
       </SectionCard>
     </>
   )
 
-  const renderAdvancedTab = () => (
+  const renderAdvancedTab = (fields: IniControls) => (
     <>
       <SectionCard title="世界节奏与生态" icon={<CloudSyncOutlined />} note="GameUserSettings.ini">
         <div className="field-pair">
@@ -855,7 +918,7 @@ export default memo(function ConfigPanel({ navigation, instance, details, onDeta
     </>
   )
 
-  const renderLogsTab = () => (
+  const renderLogsTab = (fields: IniControls) => (
     <>
       <SectionCard title="服务端日志参数" icon={<FileSearchOutlined />} note="启动参数">
         {fields['服务端日志参数']}
@@ -873,30 +936,16 @@ export default memo(function ConfigPanel({ navigation, instance, details, onDeta
     </>
   )
 
-  const tabs: ConfigTab[] = [
-    { key: 'basic', label: '基础设置', render: renderBasicTab },
-    { key: 'advanced', label: '高级设置', render: renderAdvancedTab },
-    { key: 'performance', label: '性能设置', render: renderPerformanceTab },
-    { key: 'mods', label: 'MOD 设置', className: 'mod-layout', render: renderModsTab },
-    { key: 'logs', label: '日志参数', className: 'log-settings-layout', render: renderLogsTab },
-  ]
-  const filteredTabs = configSearchActive
-    ? tabs.map((tab) => {
-      if (normalizeSearchText(tab.label).includes(normalizedConfigSearch)) return tab
-      const children = filterSearchNode(tab.render(), normalizedConfigSearch)
-      return hasRenderableNode(children) ? { ...tab, render: () => children } : null
-    }).filter((tab): tab is ConfigTab => tab !== null)
-    : tabs
-  const tabsWithSearchState = filteredTabs.length > 0 ? filteredTabs : [{
-    key: 'config-search-empty',
-    label: '无结果',
-    disabled: true,
-    render: () => (
-      <div className="config-panel__search-empty">
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的配置项" />
-      </div>
-    ),
-  }]
+  function getTabs(searching: boolean): ConfigTab[] {
+    const fields = renderIniFieldGroups(iniGroups, config, onConfigChange, searching)
+    return [
+      { key: 'basic', label: '基础设置', render: () => renderBasicTab(fields) },
+      { key: 'advanced', label: '高级设置', render: () => renderAdvancedTab(fields) },
+      { key: 'performance', label: '性能设置', render: renderPerformanceTab },
+      { key: 'mods', label: 'MOD 设置', className: 'mod-layout', render: renderModsTab },
+      { key: 'logs', label: '日志参数', className: 'log-settings-layout', render: () => renderLogsTab(fields) },
+    ]
+  }
 
   return (
     <div className="config-panel">
@@ -904,35 +953,26 @@ export default memo(function ConfigPanel({ navigation, instance, details, onDeta
       <div className="config-panel__title">
         <div className="config-title-text"><span className="ark-mark">✣</span><span>实例配置编辑</span><span className="config-title-separator">/</span><strong>{instance.name}</strong><span>·</span><span>{getInstanceMapDisplay(instance, language).name}</span></div>
         <Space>
-          {dirty && <Tag color="gold">有未保存修改</Tag>}
           <Tag color={statusMeta(instance.status).color}>
             {statusMeta(instance.status).text}
           </Tag>
         </Space>
       </div>
-      <div className="config-panel__search">
-        <Input
-          allowClear aria-label="搜索配置项" placeholder="搜索配置项、分组或 INI 参数" prefix={<SearchOutlined />}
-          defaultValue={navigation.search}
-          onChange={event => {
-            const next = event.target.value
-            navigation.search = next
-            startTransition(() => setConfigSearch(next))
-          }}
-        />
-        {configSearchActive && (
-          <div className="config-panel__search-meta">
-            <span>{filteredTabs.length > 0 ? `已筛选 ${filteredTabs.length} 个页签` : '未找到匹配配置'}</span>
-            <span>搜索时自动展开匹配分组</span>
+      <SearchableConfigTabs getTabs={getTabs} navigation={navigation} />
+      <div className="panel-footer-actions">
+        {saveError && (
+          <div role="alert" className="config-save-error">
+            <Text type="danger">{saveError}</Text>
+            <Space size={4}>
+              <Button size="small" onClick={onRetry}>{conflict ? '保留本地修改' : '重试'}</Button>
+              <Button size="small" onClick={onReload}>{conflict ? '加载另一端配置' : '放弃修改'}</Button>
+            </Space>
           </div>
         )}
-      </div>
-      <ConfigTabs tabs={tabsWithSearchState} navigation={navigation} searching={configSearchActive} />
-      <div className="panel-footer-actions">
         <div className="panel-footer-actions__buttons">
-          <DirectoryReload key={instance.id} instance={{ ...instance, map, mapCode, installPath }} config={config} baseline={baseline} mods={mods} savedMods={savedMods} onAdopt={onAdopt} disabled={!!actionsDisabled}/>
-          <Button loading={configOperation === 'save'} disabled={actionsDisabled} onClick={onSave}>仅保存配置</Button>
-          <Button type="primary" icon={<ReloadOutlined />} loading={configOperation === 'apply'} disabled={actionsDisabled} onClick={onApply}>保存并应用重启</Button>
+          <DirectoryReload key={instance.id} instance={{ map, mapCode, installPath }} config={config} baseline={baseline} mods={mods} savedMods={savedMods} onAdopt={onAdopt} disabled={actionsDisabled || !!saveError}/>
+          <span role="status" className="config-save-status">{saveStatus}</span>
+          <Button type="primary" icon={<ReloadOutlined />} loading={restarting} disabled={actionsDisabled || !!saveError} onClick={onRestart}>重启</Button>
         </div>
       </div>
 
@@ -945,7 +985,7 @@ export default memo(function ConfigPanel({ navigation, instance, details, onDeta
           {itemCatalog && (
             <ItemStackOverrideEditor
               catalog={itemCatalog} language={language} overrides={itemStackOverrides}
-              onChange={next => set('itemStackOverrides', next)}
+              onChange={updateItemOverrides}
             />
           )}
         </Modal>

@@ -169,6 +169,9 @@ impl AppRuntime {
         {
             return Err(format!("请先停止 {} 再安装/更新", instance.name));
         }
+        // 停服后再更新时，以编辑器已保存的目标目录为准。
+        let instance =
+            crate::instance_config_commands::apply_pending_config(self, id)?.unwrap_or(instance);
         Ok((instance, operation))
     }
 
@@ -195,10 +198,14 @@ impl AppRuntime {
             return Ok(Vec::new());
         }
 
-        let mut updated = Vec::new();
-        {
-            let mut data = self.lock()?;
-            for instance in &mut data.instances {
+        self.update_state(|data| {
+            let mut updated = Vec::new();
+            if !data.instances.iter().any(|item| {
+                item.skip_auto_update_on_start_once && targets.contains(item.id.as_str())
+            }) {
+                return Ok(updated);
+            }
+            for instance in &mut Arc::make_mut(data).instances {
                 if !targets.contains(instance.id.as_str())
                     || !instance.skip_auto_update_on_start_once
                 {
@@ -207,13 +214,8 @@ impl AppRuntime {
                 instance.skip_auto_update_on_start_once = false;
                 updated.push(instance.clone());
             }
-        }
-
-        if !updated.is_empty() {
-            self.persist()?;
-        }
-
-        Ok(updated)
+            Ok(updated)
+        })
     }
 
     fn lock_update_cancels(

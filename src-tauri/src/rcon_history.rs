@@ -8,6 +8,16 @@ use std::{
 };
 
 const PAGE_SIZE: usize = 256;
+const VIEW_ROWS: usize = 100;
+const PAGE_BYTES: u64 = 256 * 1024;
+
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Direction {
+    Latest,
+    Before,
+    After,
+}
 
 pub(crate) fn directory(data_dir: &Path, id: &str) -> PathBuf {
     data_dir
@@ -45,6 +55,9 @@ pub(crate) struct Cursor {
 pub(crate) struct Page {
     pub(crate) entries: Vec<Entry>,
     cursor: Cursor,
+    before: Option<Cursor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    keep_previous: Option<usize>,
     reset: bool,
     has_more: bool,
 }
@@ -130,6 +143,54 @@ pub(crate) fn clear(dir: &Path) -> io::Result<()> {
 }
 
 pub(crate) fn page(dir: &Path, cursor: Option<&Cursor>) -> io::Result<Page> {
+    read_page(dir, cursor, None)
+}
+
+// 从右往左按块找完整行，只解码需要显示的一页。崩溃留下的半行不推进游标。
+fn previous_bounds(
+    reader: &mut BufReader<File>,
+    header: u64,
+    end: u64,
+) -> io::Result<(u64, u64, usize)> {
+    let mut buffer = [0; 8192];
+    let mut pos = end;
+    let mut right = None;
+    let mut left = header;
+    let mut rows = 0;
+    // 包含首行代次标识的换行符，作为最早一条记录的起点。
+    while pos >= header {
+        let size = (pos - header + 1).min(buffer.len() as u64) as usize;
+        pos -= size as u64;
+        reader.seek(SeekFrom::Start(pos))?;
+        reader.read_exact(&mut buffer[..size])?;
+        for index in (0..size).rev() {
+            if buffer[index] != b'\n' {
+                continue;
+            }
+            let boundary = pos + index as u64 + 1;
+            let Some(stop) = right else {
+                right = Some(boundary);
+                left = boundary;
+                continue;
+            };
+            if rows > 0 && stop - boundary > PAGE_BYTES {
+                return Ok((left, stop, rows));
+            }
+            rows += 1;
+            left = boundary;
+            if rows == VIEW_ROWS {
+                return Ok((left, stop, rows));
+            }
+        }
+    }
+    Ok((left, right.unwrap_or(header), rows))
+}
+
+pub(crate) fn read_page(
+    dir: &Path,
+    cursor: Option<&Cursor>,
+    direction: Option<Direction>,
+) -> io::Result<Page> {
     let mut file = open_locked(dir)?;
     file.rewind()?;
     let length = file.metadata()?.len();
@@ -139,14 +200,28 @@ pub(crate) fn page(dir: &Path, cursor: Option<&Cursor>) -> io::Result<Page> {
     let generation: String = serde_json::from_slice(&line)?;
     let cursor =
         cursor.filter(|c| c.generation == generation && (header_len..=length).contains(&c.offset));
-    let mut offset = cursor.map_or(header_len, |c| c.offset);
-    if offset != header_len {
-        reader.seek(SeekFrom::Start(offset))?;
-    }
+    let (view_start, end, rows) = match (direction, cursor) {
+        (Some(_), None) => previous_bounds(&mut reader, header_len, length)?,
+        (Some(Direction::Latest), Some(c)) if c.offset != length => {
+            previous_bounds(&mut reader, header_len, length)?
+        }
+        (Some(Direction::Before), Some(c)) => previous_bounds(&mut reader, header_len, c.offset)?,
+        _ => (cursor.map_or(header_len, |c| c.offset), length, 0),
+    };
+    // 最新页可能因字节上限不足 100 条。只发送新行，并明确旧页尾部还能保留几行。
+    let overlap = cursor.filter(|c| {
+        direction == Some(Direction::Latest) && rows > 0 && (view_start..=end).contains(&c.offset)
+    });
+    let mut offset = overlap.map_or(view_start, |c| c.offset);
+    reader.seek(SeekFrom::Start(offset))?;
     let mut entries = Vec::new();
-    let mut has_more = false;
     let start = offset;
-    while offset < length {
+    let max_rows = if direction.is_some() {
+        VIEW_ROWS
+    } else {
+        PAGE_SIZE
+    };
+    while offset < end {
         line.clear();
         reader.read_until(b'\n', &mut line)?;
         if !line.ends_with(b"\n") {
@@ -154,15 +229,22 @@ pub(crate) fn page(dir: &Path, cursor: Option<&Cursor>) -> io::Result<Page> {
         }
         entries.push(serde_json::from_slice(&line)?);
         offset += line.len() as u64;
-        if entries.len() == PAGE_SIZE || offset - start >= 256 * 1024 {
-            has_more = offset < length;
+        if entries.len() == max_rows || offset - start >= PAGE_BYTES {
             break;
         }
     }
+    let before = (view_start > header_len).then(|| Cursor {
+        generation: generation.clone(),
+        offset: view_start,
+    });
+    let has_more = offset < end && (offset - start >= PAGE_BYTES || entries.len() == max_rows);
     Ok(Page {
+        keep_previous: overlap.map(|_| rows.saturating_sub(entries.len())),
         entries,
         cursor: Cursor { generation, offset },
-        reset: cursor.is_none(),
+        before,
+        reset: cursor.is_none()
+            || direction == Some(Direction::Latest) && rows > 0 && overlap.is_none(),
         has_more,
     })
 }
@@ -170,6 +252,67 @@ pub(crate) fn page(dir: &Path, cursor: Option<&Cursor>) -> io::Result<Page> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 从末页双向翻页并在清空后丢弃旧游标() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let messages: Vec<_> = (0..251)
+            .map(|i| format!("记录{i} {}", "字".repeat(80)))
+            .collect();
+        append(path, Kind::Game, messages.iter().map(String::as_str)).unwrap();
+        let latest = read_page(path, None, Some(Direction::Latest)).unwrap();
+        assert_eq!(latest.entries.len(), 100);
+        assert_eq!(latest.entries[0].message, messages[151]);
+        let same = read_page(path, Some(&latest.cursor), Some(Direction::Latest)).unwrap();
+        assert!(!same.reset && same.entries.is_empty());
+        let middle = read_page(path, latest.before.as_ref(), Some(Direction::Before)).unwrap();
+        assert_eq!(middle.entries[0].message, messages[51]);
+        assert_eq!(middle.entries.last().unwrap().message, messages[150]);
+        let first = read_page(path, middle.before.as_ref(), Some(Direction::Before)).unwrap();
+        assert!(first.before.is_none());
+        assert_eq!(first.entries.len(), 51);
+        let next = read_page(path, Some(&first.cursor), Some(Direction::After)).unwrap();
+        assert!(next.has_more);
+        assert_eq!(next.cursor.offset, middle.cursor.offset);
+        append(path, Kind::Game, ["新增"]).unwrap();
+        let newer = read_page(path, Some(&latest.cursor), Some(Direction::Latest)).unwrap();
+        assert_eq!(newer.entries.last().unwrap().message, "新增");
+        assert_eq!(newer.entries.len(), 1);
+        assert_eq!(newer.keep_previous, Some(99));
+        assert!(!newer.reset);
+        append(path, Kind::Game, std::iter::repeat_n("离线期间新增", 150)).unwrap();
+        let missed = read_page(path, Some(&newer.cursor), Some(Direction::Latest)).unwrap();
+        assert!(missed.reset);
+        assert_eq!(missed.entries.len(), 100);
+        assert!(missed.keep_previous.is_none());
+        clear(path).unwrap();
+        append(path, Kind::Game, ["清空以后"]).unwrap();
+        let reset = read_page(path, latest.before.as_ref(), Some(Direction::Before)).unwrap();
+        assert!(reset.reset && reset.before.is_none());
+        assert_eq!(reset.entries[0].message, "清空以后");
+    }
+
+    #[test]
+    fn 末页跳过半行并允许单条记录超过字节上限() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let empty = read_page(path, None, Some(Direction::Latest)).unwrap();
+        assert!(empty.entries.is_empty());
+        let large = "长".repeat(100_000);
+        append(path, Kind::Response, ["之前", &large]).unwrap();
+        File::options()
+            .append(true)
+            .open(path.join("history.jsonl"))
+            .unwrap()
+            .write_all(b"{")
+            .unwrap();
+        let last = read_page(path, None, Some(Direction::Latest)).unwrap();
+        assert_eq!(last.entries.len(), 1);
+        assert_eq!(last.entries[0].message, large);
+        let previous = read_page(path, last.before.as_ref(), Some(Direction::Before)).unwrap();
+        assert_eq!(previous.entries[0].message, "之前");
+    }
 
     #[test]
     fn 历史跨窗口和重启完整续读且仅清空指定实例() {

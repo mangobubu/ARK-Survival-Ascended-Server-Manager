@@ -26,6 +26,7 @@ mod command_events;
 mod commands;
 mod commands_web;
 mod curseforge;
+mod file_cache;
 mod host_directory_browser;
 mod host_network;
 mod import_export;
@@ -157,6 +158,10 @@ pub fn run() {
                     &format!("应用启动时未能启用域名反向代理：{error}"),
                 );
             }
+            tauri::async_runtime::spawn(server_rcon::sample_instances(
+                app.handle().clone(),
+                runtime.clone(),
+            ));
             if initial_settings.auto_update_on_start {
                 tauri::async_runtime::spawn(commands::check_updates_on_start(
                     app.handle().clone(),
@@ -188,6 +193,7 @@ pub fn run() {
             instance_data_commands::list_host_directories,
             host_network::list_host_network_interfaces,
             instance_config_commands::get_instance_config,
+            instance_config_commands::get_instance_editor,
             instance_config_commands::get_instance_mods,
             instance_config_commands::save_instance_config,
             commands::apply_instance_config,

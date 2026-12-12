@@ -18,7 +18,7 @@ use file_tail::{FileCursor, LogDirectory};
 use regex::Regex;
 use std::{
     path::Path,
-    sync::LazyLock,
+    sync::{Arc, LazyLock},
     time::{Duration, SystemTime},
 };
 
@@ -124,10 +124,13 @@ impl LogReader<'_> {
             };
 
         let batch = self.runtime.persist_change(|data| {
+            // 已取得串行写锁，提交前再按 session 校验，后续解析与写盘无需占用进程锁。
+            drop(processes);
             let session = data
                 .server_sessions
                 .get_mut(self.id)
                 .filter(|session| session.started_at == self.started_at)
+                .map(Arc::make_mut)
                 .ok_or_else(|| "实例运行记录已更换".to_string())?;
             let instance = data
                 .instances
@@ -191,10 +194,7 @@ impl LogReader<'_> {
                     ));
                 }
                 if let Some(event) = event
-                    && data
-                        .online_players
-                        .entry(self.id.to_owned())
-                        .or_default()
+                    && Arc::make_mut(data.online_players.entry(self.id.to_owned()).or_default())
                         .record_log(&event)
                 {
                     batch.lines.extend(push_instance_status_logs(

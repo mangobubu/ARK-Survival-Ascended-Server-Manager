@@ -26,6 +26,10 @@
 
 字段提示区分了 ARK 的 `GameUserSettings.ini`、`Game.ini`、启动参数，以及管理器自身的资源监控/轮转策略。全局设置、实例、MOD、配置与日志均由 Rust 后端持久化保存，实例配置会写入真实 ARK 配置文件。
 
+实例配置在停止输入约半秒后自动保存。手输目录时，按回车或移开焦点后提交。编辑器底部显示保存状态，遇到错误时可以修正输入或重试。切换实例和重启前会先完成当前修改的保存。
+
+服务器运行时，涉及地图、实例目录、游戏端口、RCON 端口或管理员密码的改动会和本次配置一起暂存，显示「已保存，待重启」。管理器保留旧进程的连接参数，正常停服后再写入新配置。点击「重启」并确认即可使用最新配置启动，已停止的实例会直接启动。
+
 ## Rust 后端模块
 
 - **状态持久化**：全局设置、实例列表、配置、MOD 和日志统一写入应用数据目录。
@@ -37,9 +41,27 @@
 - **进程控制**：启动 ASA 服务端可执行文件，捕获 stdout/stderr，停止时优先通过 RCON 保存世界。
 - **日志与状态事件**：玩家加入或退出时，管理器在「应用日志」和对应实例的「服务端窗口日志」各显示一条中文提示。右侧「游戏日志文件」可查看 ASA 写入文件的原文。Rust 后台推送 `asa:log-line` 和 `asa:instance-status` 事件，主窗口实时刷新。
 - 「服务端窗口日志」也显示 ASA 写入游戏日志的玩家死亡、驯服生物死亡、冷冻入仓、部落操作和管理员命令。可在实例的日志配置中启用游戏日志及部落日志输出。[ASA 服务端配置](https://ark.wiki.gg/wiki/Server_configuration)
-- **RCON 历史**随实例采集。独立进程在 ASA 启动完成后自动连接，退出管理器仍会继续记录，实例停止后结束。通过「更多 → RCON管理」可在开服或停服时翻阅游戏事件、管理命令及回包。历史保存在管理器数据目录的 `rcon-logs/<实例 ID 的 SHA-256>/history.jsonl`，手动清空只影响当前实例。
+- **RCON 历史**随实例采集。独立进程在 ASA 启动完成后自动连接，退出管理器仍会继续记录，实例停止后结束。通过「更多 → RCON管理」可在开服或停服时翻阅游戏事件、管理命令及回包。窗口优先显示最近一页，每页最多 100 条，可按需翻阅更早记录或回到最新，复制按钮读取完整历史。历史保存在管理器数据目录的 `rcon-logs/<实例 ID 的 SHA-256>/history.jsonl`，手动清空只影响当前实例。
 - **备份与导入导出**：压缩 `ShooterGame/Saved`，支持实例/集群 JSON 导出与导入。
 - **迁移旧管理器配置**：在「快捷操作 → 批量导入 .profile」选择 Profiles 文件夹或多份配置。预览会核对 ASA 安装目录中的 INI、地图存档和启动日志，仅列出需要补填或选择来源的项目。确认导入会将配置写回原服务端目录，请先停止所选旧服。重复导入会跳过已登记的目录。
+
+## 持久化与内存复测
+
+在项目根目录运行以下命令。三项测试均使用临时目录和模拟实例，不读写实际服务器。第一项对比单线程和四线程提交，每批 64 条日志。第二项测量四个线程写入日志期间读取实例列表的延迟。第三项在 Windows 上检查旧快照能否释放，并输出 Rust 测试进程的私有内存和工作集。第三项默认运行 100 轮，可通过环境变量 `ASA_SOAK_ROUNDS` 指定 1 至 2,000 轮，每轮写入 4 批。
+
+```powershell
+cargo test --release --manifest-path src-tauri/Cargo.toml --lib 满载快照 -- --ignored --nocapture
+cargo test --release --manifest-path src-tauri/Cargo.toml --lib 并发日志写入期间的状态读取延迟 -- --ignored --nocapture
+cargo test --release --manifest-path src-tauri/Cargo.toml --lib 持续写入并检查内存 -- --ignored --nocapture
+```
+
+管理器已运行时，可通过以下脚本进行 8 小时采样，每分钟向本机临时目录的 CSV 文件追加一行。可用 `-ManagerProcessId` 指定进程，或用 `-DurationSeconds` 和 `-IntervalSeconds` 调整时长和间隔。脚本不会启动或停止服务器，按 Ctrl+C 可提前结束。
+
+```powershell
+.\scripts\Measure-ManagerMemory.ps1
+```
+
+查看 `ManagerPrivateMiB` 与 `WebViewPrivateMiB` 时，请按独立窗口数、实例数及工作负载相同的时间段比较。`ManagerHandles` 和 `WebViewHandles` 可辅助识别反复开关窗口后没有释放的资源。首次加载或单次峰值不能单独证明泄漏。
 
 ## CurseForge 模组启动诊断
 

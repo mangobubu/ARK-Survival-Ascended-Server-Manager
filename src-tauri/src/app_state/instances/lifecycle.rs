@@ -28,8 +28,7 @@ fn new_instance_record(id: Option<&str>) -> ServerInstance {
 
 impl AppRuntime {
     pub fn upsert_instance(&self, instance: ServerInstance) -> Result<ServerInstance, String> {
-        {
-            let mut data = self.lock()?;
+        self.persist_change(|data| {
             if let Some(current) = data
                 .instances
                 .iter_mut()
@@ -39,9 +38,8 @@ impl AppRuntime {
             } else {
                 data.instances.push(instance.clone());
             }
-        }
-        self.persist()?;
-        Ok(instance)
+            Ok(instance)
+        })
     }
 
     pub fn delete_instance(&self, instance_id: &str) -> Result<ServerInstance, String> {
@@ -76,8 +74,7 @@ impl AppRuntime {
             }
         }
 
-        let removed = {
-            let mut data = self.lock()?;
+        let removed = self.persist_change(|data| {
             let index = data
                 .instances
                 .iter()
@@ -85,12 +82,13 @@ impl AppRuntime {
                 .ok_or_else(|| format!("未找到服务器实例：{instance_id}"))?;
             let removed = data.instances.remove(index);
             data.configs.remove(instance_id);
+            data.pending_configs.remove(instance_id);
             data.mods.remove(instance_id);
             data.server_sessions.remove(instance_id);
             data.online_players.remove(instance_id);
-            removed
-        };
-        self.persist()?;
+            Ok(removed)
+        })?;
+        self.invalidate_server_version(Path::new(&removed.install_path));
         Ok(removed)
     }
 
@@ -145,29 +143,28 @@ impl AppRuntime {
         let install_path = resolve_install_directory(&payload.install_path)?;
         check_asa_install_directory(&install_path)?;
 
-        let (source, config, mods, ports) = {
-            let data = self.lock()?;
+        let (source_dir, bundle, ports) = {
+            let data = self.read_state()?;
             let source = data
                 .instances
                 .iter()
                 .find(|item| item.id == source_id)
-                .cloned()
                 .ok_or_else(|| format!("未找到源实例：{source_id}"))?;
-            let config = data
-                .configs
-                .get(source_id)
-                .cloned()
-                .ok_or("请先保存源实例配置")?;
-            let mods = data.mods.get(source_id).cloned().unwrap_or_default();
+            if !data.configs.contains_key(source_id) {
+                return Err("请先保存源实例配置".into());
+            }
             (
-                source,
-                config,
-                mods,
+                ark_config::config_dir(source),
+                data.saved_bundle(source)?,
                 suggest_instance_ports(&data.instances),
             )
         };
+        let crate::models::InstanceConfigBundle {
+            instance: source,
+            config,
+            mods,
+        } = bundle;
         let auto_install = bool_value(&config, "autoUpdateServer", true);
-        let source_dir = ark_config::config_dir(&source);
         let instance = ServerInstance {
             name: payload.name.trim().into(),
             map: map.into(),
@@ -199,7 +196,7 @@ impl AppRuntime {
     ) -> Result<ServerInstance, String> {
         let id = &instance.id;
         {
-            let data = self.lock()?;
+            let data = self.read_state()?;
             ensure_install_path_available(
                 &data.instances,
                 &instance.install_path,
@@ -228,8 +225,8 @@ impl AppRuntime {
             None => ark_config::apply_instance_config(&instance, &config, &mods)?,
         };
         if let Err(error) = self.persist_change(|data| {
-            data.configs.insert(id.clone(), applied.config);
-            data.mods.insert(id.clone(), mods);
+            data.configs.insert(id.clone(), applied.config.into());
+            data.mods.insert(id.clone(), mods.into());
             data.instances.push(instance.clone());
             Ok(())
         }) {

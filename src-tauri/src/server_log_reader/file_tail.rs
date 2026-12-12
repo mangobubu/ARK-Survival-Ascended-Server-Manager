@@ -19,6 +19,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 const SERVER_LOG_INITIAL_BACKFILL_LIMIT: u64 = 512 * 1024;
 const FILE_LOG_READ_BUFFER_BYTES: usize = 8192;
+const CURSOR_CLEANUP_INTERVAL: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum LogDirectory {
@@ -119,6 +120,17 @@ const GAME_DIRECTORIES: [LogDirectory; 3] = [
 ];
 
 impl LogFileCursors {
+    // 文件可能暂时被游戏独占。仅移除明确不存在的路径，保留读取失败文件的偏移和半行。
+    async fn missing_paths(&self) -> Vec<PathBuf> {
+        let mut missing = Vec::new();
+        for path in self.0.keys() {
+            if matches!(tokio::fs::try_exists(path).await, Ok(false)) {
+                missing.push(path.clone());
+            }
+        }
+        missing
+    }
+
     #[cfg(windows)]
     pub(crate) fn from_legacy(
         instance: &ServerInstance,
@@ -245,6 +257,8 @@ pub(crate) struct InstanceLogReader {
     directories: Vec<(LogDirectory, PathBuf)>,
     cursors: LogFileCursors,
     started_at: SystemTime,
+    #[serde(skip)]
+    last_cleanup: Option<std::time::Instant>,
 }
 
 impl InstanceLogReader {
@@ -265,6 +279,7 @@ impl InstanceLogReader {
             directories,
             cursors: session.cursors,
             started_at: session.started_at,
+            last_cleanup: None,
         }
     }
 
@@ -297,6 +312,19 @@ impl InstanceLogReader {
         mut publish: impl FnMut(LogBatch),
     ) {
         let started_at = self.started_at;
+        if !finished
+            && self
+                .last_cleanup
+                .is_none_or(|last| last.elapsed() >= CURSOR_CLEANUP_INTERVAL)
+        {
+            self.last_cleanup = Some(std::time::Instant::now());
+            let missing = self.cursors.missing_paths().await;
+            if !missing.is_empty() && runtime.forget_log_cursors(id, started_at, &missing).is_ok() {
+                for path in missing {
+                    self.cursors.0.remove(&path);
+                }
+            }
+        }
         self.read_changes(finished, |source, path, cursor, bytes, eof| {
             let context = LogReader {
                 runtime,
@@ -358,6 +386,28 @@ impl InstanceLogReader {
                 }
             }
         }
+    }
+}
+
+impl AppRuntime {
+    fn forget_log_cursors(
+        &self,
+        id: &str,
+        started_at: SystemTime,
+        paths: &[PathBuf],
+    ) -> Result<(), String> {
+        self.persist_change(|data| {
+            let session = data
+                .server_sessions
+                .get_mut(id)
+                .filter(|s| s.started_at == started_at)
+                .ok_or("实例运行记录已更换")?;
+            let cursors = &mut std::sync::Arc::make_mut(session).cursors.0;
+            for path in paths {
+                cursors.remove(path);
+            }
+            Ok(())
+        })
     }
 }
 
@@ -435,6 +485,47 @@ mod tests {
     use super::*;
     use crate::{app_state::tests::test_instance, models::ServerStatus};
     use std::io::Write;
+
+    #[tokio::test]
+    async fn 日志轮转只清除已删除文件的游标并保护新会话() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = crate::app_state::tests::test_runtime(dir.path());
+        let mut instance = test_instance("one", ServerStatus::Running);
+        instance.install_path = dir.path().to_string_lossy().into_owned();
+        runtime.upsert_instance(instance.clone()).unwrap();
+        let logs = LogDirectory::Game.path(&instance);
+        std::fs::create_dir_all(&logs).unwrap();
+        let old = logs.join("old.log");
+        let current = logs.join("current.log");
+        std::fs::write(&old, "old").unwrap();
+        std::fs::write(&current, "current").unwrap();
+        let session = ServerSession {
+            started_at: SystemTime::now(),
+            capture_console: false,
+            cursors: LogFileCursors::before_game_start(&instance),
+            recent_lines: Default::default(),
+            recent_activity: Default::default(),
+        };
+        let start = session.started_at;
+        runtime
+            .save_server_session("one", None, ServerStatus::Running, &session)
+            .unwrap();
+        std::fs::remove_file(&old).unwrap();
+        let mut reader = InstanceLogReader::new(&runtime, &instance, session);
+        reader
+            .poll(&runtime, "one", false, |_| panic!("不应重放旧日志"))
+            .await;
+        assert_eq!(reader.cursors.0.len(), 1);
+        assert!(
+            runtime
+                .forget_log_cursors("one", UNIX_EPOCH, std::slice::from_ref(&current))
+                .is_err()
+        );
+        let saved = runtime.server_session("one").unwrap().unwrap();
+        assert_eq!(saved.started_at, start);
+        assert_eq!(saved.cursors.0.len(), 1);
+        assert_eq!(saved.cursors.0[&current].offset, 7);
+    }
 
     #[tokio::test]
     async fn game_logs_skip_old_bytes_and_read_the_full_current_startup() {

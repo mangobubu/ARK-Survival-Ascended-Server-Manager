@@ -480,11 +480,13 @@ fn 实服目录经实例导出导入空目录后完整恢复() {
         .unwrap()
         .config;
     let source = test_runtime(&temp.path().join("manager1"));
-    {
-        let mut data = source.lock().unwrap();
-        data.instances.push(instance.clone());
-        data.configs.insert(instance.id.clone(), saved);
-    }
+    source
+        .persist_change(|data| {
+            data.instances.push(instance.clone());
+            data.configs.insert(instance.id.clone(), saved.into());
+            Ok(())
+        })
+        .unwrap();
     let transfer =
         import_export::export_instances_for_transfer(&source, vec![instance.id.clone()]).unwrap();
     assert!(!transfer.content.contains("fixture-only"));

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tauri::AppHandle;
 
 pub(super) fn query_logs(runtime: &AppRuntime, args: &Value) -> Result<Value, String> {
-    to_json(runtime.query_logs(optional_arg(args, "limit")?)?)
+    to_json(runtime.sync_logs(optional_arg(args, "limit")?, optional_arg(args, "cursor")?)?)
 }
 
 pub(super) fn clear_logs(app: &AppHandle, runtime: &AppRuntime) -> Result<Value, String> {

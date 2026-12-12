@@ -75,6 +75,8 @@ pub(crate) fn stop_instance_for_runtime(
                 &error,
                 "后台停止实例失败",
             );
+        } else {
+            instance_config_commands::apply_after_stop(&task_app, &task_runtime, &task_instance_id);
         }
     });
 
@@ -347,8 +349,27 @@ pub(crate) async fn restart_instance_for_runtime(
     instance_id: String,
 ) -> Result<ServerInstance, String> {
     let _operation = runtime.begin_lifecycle_operation(&instance_id)?;
+    let mut draft = instance_config_commands::editor_config(&runtime, &instance_id)?.draft;
+    draft.config = normalize_required_rcon_config(draft.config)?;
+    instance_config_commands::validate_mods(&draft.mods)?;
+    validate_restart_target(&runtime, &instance_id, &draft)?;
     stop_instance_before_restart(&app, &runtime, &instance_id).await?;
     start_instance_task(app, runtime, instance_id).await
+}
+
+fn validate_restart_target(
+    runtime: &AppRuntime,
+    instance_id: &str,
+    draft: &InstanceConfigDraft,
+) -> Result<(), String> {
+    let target = runtime.validate_config_metadata(instance_id, &draft.config, &draft.details)?;
+    ark_config::server_executable(&target).ok_or_else(|| {
+        format!(
+            "未找到 ASA 服务端可执行文件，请先安装/更新实例：{}",
+            target.install_path
+        )
+    })?;
+    Ok(())
 }
 
 pub(crate) async fn apply_instance_config_and_restart_for_runtime(
@@ -362,14 +383,7 @@ pub(crate) async fn apply_instance_config_and_restart_for_runtime(
     instance_config_commands::validate_mods(&draft.mods)?;
     let _configuration_operation = runtime.begin_configuration_operation()?;
     let _operation = runtime.begin_lifecycle_operation(&instance_id)?;
-    let validated_instance =
-        runtime.validate_config_metadata(&instance_id, &draft.config, &draft.details)?;
-    ark_config::server_executable(&validated_instance).ok_or_else(|| {
-        format!(
-            "未找到 ASA 服务端可执行文件，请先安装/更新实例：{}",
-            validated_instance.install_path
-        )
-    })?;
+    validate_restart_target(&runtime, &instance_id, &draft)?;
 
     stop_instance_before_restart(&app, &runtime, &instance_id).await?;
     instance_config_commands::save_config_for_runtime(

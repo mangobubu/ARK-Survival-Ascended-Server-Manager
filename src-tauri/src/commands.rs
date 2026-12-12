@@ -12,7 +12,7 @@ use crate::{
     },
     models::{
         AddInstancePayload, DuplicateInstancePayload, InstanceConfigDraft, InstanceDetailsEdits,
-        JobProgress, LogLine, LogSource, ModItem, ServerInstance, ServerLogKind,
+        JobProgress, LogSource, ModItem, ServerInstance, ServerLogKind,
     },
     path_security,
     server_lifecycle::{
@@ -258,8 +258,9 @@ pub(crate) async fn query_rcon_history(
     runtime: State<'_, AppRuntime>,
     instance_id: String,
     cursor: Option<crate::rcon_history::Cursor>,
+    direction: Option<crate::rcon_history::Direction>,
 ) -> Result<server_rcon::History, String> {
-    server_rcon::history(&runtime, &instance_id, cursor.as_ref())
+    server_rcon::history(&runtime, &instance_id, cursor.as_ref(), direction)
 }
 
 #[tauri::command]
@@ -271,11 +272,12 @@ pub(crate) async fn clear_rcon_history(
 }
 
 #[tauri::command]
-pub fn query_logs(
+pub(crate) fn query_logs(
     runtime: State<'_, AppRuntime>,
     limit: Option<usize>,
-) -> Result<Vec<LogLine>, String> {
-    runtime.query_logs(limit)
+    cursor: Option<crate::app_state::LogCursor>,
+) -> Result<crate::app_state::LogUpdate, String> {
+    runtime.sync_logs(limit, cursor)
 }
 
 #[tauri::command]

@@ -4,9 +4,7 @@ use crate::{
     sync_events::SyncEventBus,
     web_auth_state::WebAuthState,
     web_command_security,
-    web_http::{
-        HttpRequest, HttpResponse, StreamingBody, embedded_asset_count, json_response, serve_asset,
-    },
+    web_http::{HttpRequest, HttpResponse, embedded_asset_count, json_response, serve_asset},
     web_request_security, web_server_auth,
 };
 use serde::Deserialize;
@@ -126,41 +124,7 @@ async fn stream_events(app: AppHandle) -> HttpResponse {
         );
     };
 
-    let mut receiver = bus.subscribe();
-    let (mut writer, body) = StreamingBody::new();
-
-    tauri::async_runtime::spawn(async move {
-        if writer
-            .write_all(b": ASA Server Manager sync stream\n\n")
-            .await
-            .is_err()
-        {
-            return;
-        }
-
-        loop {
-            let event = match receiver.recv().await {
-                Ok(event) => event,
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-            };
-            let data = match serde_json::to_string(&event.payload) {
-                Ok(data) => data,
-                Err(_) => continue,
-            };
-            let frame = format!(
-                "id: {}\nevent: {}\ndata: {}\n\n",
-                event.id,
-                event.name,
-                data.replace('\n', "\\n"),
-            );
-            if writer.write_all(frame.as_bytes()).await.is_err() {
-                break;
-            }
-        }
-    });
-
-    let mut response = HttpResponse::stream(200, "OK", body);
+    let mut response = HttpResponse::stream(200, "OK", bus.subscribe());
     response.header("Content-Type", "text/event-stream; charset=utf-8");
     response.header("Cache-Control", "no-cache");
     response.header("X-Accel-Buffering", "no");

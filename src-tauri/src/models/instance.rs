@@ -72,7 +72,7 @@ pub struct AddInstancePayload {
     pub imported_mods: Option<Vec<ModItem>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct InstanceMapEdit {
     pub name: String,
     pub code: String,
@@ -108,7 +108,7 @@ pub struct SuggestedInstancePorts {
     pub rcon_port: Option<u16>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceDetailsEdits {
     pub map: Option<InstanceMapEdit>,
@@ -116,7 +116,7 @@ pub struct InstanceDetailsEdits {
     pub description: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct InstanceConfigDraft {
     pub config: Value,
     pub mods: Vec<ModItem>,

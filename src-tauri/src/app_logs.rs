@@ -74,7 +74,7 @@ pub(crate) fn push_log_line(
     let timestamp_id = now_millis();
     let id = data
         .logs
-        .last()
+        .back()
         .map(|line| line.id.saturating_add(1))
         .filter(|next_id| *next_id > timestamp_id)
         .unwrap_or(timestamp_id);
@@ -87,11 +87,10 @@ pub(crate) fn push_log_line(
         level: level.to_string(),
         message: message.to_string(),
     };
-    data.logs.push(line.clone());
-    if data.logs.len() > MAX_LOG_LINES {
-        let overflow = data.logs.len() - MAX_LOG_LINES;
-        data.logs.drain(0..overflow);
+    if data.logs.len() == MAX_LOG_LINES {
+        data.logs.pop_front();
     }
+    data.logs.push_back(line.clone().into());
     line
 }
 

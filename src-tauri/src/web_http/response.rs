@@ -1,4 +1,5 @@
-use tokio::{io::AsyncWriteExt, net::TcpStream, sync::mpsc};
+use std::{sync::Arc, time::Duration};
+use tokio::{io::AsyncWriteExt, net::TcpStream, sync::broadcast, time::timeout};
 
 const WEB_CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
 
@@ -11,28 +12,7 @@ pub(crate) struct HttpResponse {
 
 enum HttpBody {
     Full(Vec<u8>),
-    Stream(mpsc::Receiver<Vec<u8>>),
-}
-
-pub(crate) struct StreamingBodyWriter {
-    sender: mpsc::Sender<Vec<u8>>,
-}
-
-pub(crate) struct StreamingBody {
-    receiver: mpsc::Receiver<Vec<u8>>,
-}
-
-impl StreamingBody {
-    pub(crate) fn new() -> (StreamingBodyWriter, Self) {
-        let (sender, receiver) = mpsc::channel(32);
-        (StreamingBodyWriter { sender }, Self { receiver })
-    }
-}
-
-impl StreamingBodyWriter {
-    pub(crate) async fn write_all(&mut self, bytes: &[u8]) -> Result<(), ()> {
-        self.sender.send(bytes.to_vec()).await.map_err(|_| ())
-    }
+    Stream(broadcast::Receiver<Arc<str>>),
 }
 
 impl HttpResponse {
@@ -45,12 +25,16 @@ impl HttpResponse {
         }
     }
 
-    pub(crate) fn stream(status: u16, reason: &'static str, body: StreamingBody) -> Self {
+    pub(crate) fn stream(
+        status: u16,
+        reason: &'static str,
+        body: broadcast::Receiver<Arc<str>>,
+    ) -> Self {
         Self {
             status,
             reason,
             headers: Vec::new(),
-            body: HttpBody::Stream(body.receiver),
+            body: HttpBody::Stream(body),
         }
     }
 
@@ -136,26 +120,63 @@ pub(crate) async fn write_response(
                 .map_err(|error| format!("写入 HTTP 响应体失败：{error}"))?;
         }
         HttpBody::Stream(mut receiver) => {
-            while let Some(chunk) = receiver.recv().await {
-                if chunk.is_empty() {
-                    continue;
+            write_event_chunk(stream, b": ASA Server Manager sync stream\n\n").await?;
+            loop {
+                // 空闲时也探测断开的连接。慢客户端溢出后由 EventSource 重连并校准。
+                match timeout(Duration::from_secs(15), receiver.recv()).await {
+                    Ok(Ok(frame)) => write_event_chunk(stream, frame.as_bytes()).await?,
+                    Err(_) => write_event_chunk(stream, b": keep-alive\n\n").await?,
+                    Ok(Err(_)) => break,
                 }
-                let header = format!("{:X}\r\n", chunk.len());
-                stream
-                    .write_all(header.as_bytes())
-                    .await
-                    .map_err(|error| format!("写入 HTTP 流式响应头失败：{error}"))?;
-                stream
-                    .write_all(&chunk)
-                    .await
-                    .map_err(|error| format!("写入 HTTP 流式响应体失败：{error}"))?;
-                stream
-                    .write_all(b"\r\n")
-                    .await
-                    .map_err(|error| format!("写入 HTTP 流式响应分隔符失败：{error}"))?;
             }
-            let _ = stream.write_all(b"0\r\n\r\n").await;
+            let _ = timeout(Duration::from_secs(5), stream.write_all(b"0\r\n\r\n")).await;
         }
     }
     Ok(())
+}
+
+async fn write_event_chunk(stream: &mut TcpStream, chunk: &[u8]) -> Result<(), String> {
+    timeout(Duration::from_secs(30), async {
+        stream
+            .write_all(format!("{:X}\r\n", chunk.len()).as_bytes())
+            .await?;
+        stream.write_all(chunk).await?;
+        stream.write_all(b"\r\n").await
+    })
+    .await
+    .map_err(|_| "Web 实时事件发送超时".to_string())?
+    .map_err(|error| format!("写入 Web 实时事件失败：{error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::{io::AsyncReadExt, net::TcpListener};
+
+    #[tokio::test]
+    async fn 实时流复用帧并在积压超限后释放订阅() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (mut server, _) = listener.accept().await.unwrap();
+        let (sender, receiver) = broadcast::channel(2);
+        let response = HttpResponse::stream(200, "OK", receiver);
+        for _ in 0..3 {
+            sender.send(Arc::from("data: {}\n\n")).unwrap();
+        }
+        timeout(
+            Duration::from_secs(3),
+            write_response(&mut server, response),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(sender.receiver_count(), 0);
+        drop(server);
+        let mut response_text = String::new();
+        client.read_to_string(&mut response_text).await.unwrap();
+        assert!(response_text.contains("Transfer-Encoding: chunked"));
+        assert!(response_text.ends_with("0\r\n\r\n"));
+    }
 }

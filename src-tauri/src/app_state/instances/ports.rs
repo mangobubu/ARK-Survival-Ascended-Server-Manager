@@ -9,7 +9,7 @@ use crate::{
 
 impl AppRuntime {
     pub fn suggest_instance_ports(&self) -> Result<SuggestedInstancePorts, String> {
-        Ok(suggest_instance_ports(&self.lock()?.instances))
+        Ok(suggest_instance_ports(&self.read_state()?.instances))
     }
 
     pub fn check_instance_port(
@@ -28,7 +28,7 @@ impl AppRuntime {
             });
         }
 
-        let data = self.lock()?;
+        let data = self.read_state()?;
         let exists = instance_uses_port(&data.instances, port);
         if exists {
             let ports = suggest_instance_ports(&data.instances);

@@ -1,7 +1,7 @@
 use crate::{
     app_state::{AppRuntime, normalize_required_rcon_config},
     ark_config,
-    command_events::{InstanceLogEmitter, emit_instance_log},
+    command_events::InstanceLogEmitter,
     models::{InstanceConfigDraft, InstanceDetailsEdits, ModItem, ServerInstance, ServerStatus},
     sync_events::{INSTANCE_CONFIG_CHANGED_EVENT, INSTANCES_CHANGED_EVENT},
     window_controls, windows_firewall,
@@ -9,6 +9,47 @@ use crate::{
 use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::{AppHandle, State};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EditorConfig {
+    #[serde(flatten)]
+    pub(crate) draft: InstanceConfigDraft,
+    pub(crate) pending_restart: bool,
+}
+
+#[derive(Serialize)]
+pub(crate) struct SavedInstance {
+    // 保留原有顶层实例字段，旧版 Web 客户端仍可读取。
+    #[serde(flatten)]
+    instance: ServerInstance,
+    editor: Option<EditorConfig>,
+}
+
+pub(crate) fn editor_config(runtime: &AppRuntime, id: &str) -> Result<EditorConfig, String> {
+    if let Some(draft) = runtime.pending_config(id)? {
+        return Ok(EditorConfig {
+            draft,
+            pending_restart: true,
+        });
+    }
+    Ok(EditorConfig {
+        draft: InstanceConfigDraft::new(
+            get_instance_config_for_runtime(runtime, id)?,
+            runtime.get_mods(id)?,
+            None,
+        ),
+        pending_restart: false,
+    })
+}
+
+#[tauri::command]
+pub(crate) fn get_instance_editor(
+    runtime: State<'_, AppRuntime>,
+    instance_id: String,
+) -> Result<EditorConfig, String> {
+    editor_config(runtime.inner(), &instance_id)
+}
 
 pub(crate) fn get_instance_config_for_runtime(
     runtime: &AppRuntime,
@@ -52,7 +93,7 @@ pub(crate) fn write_instance_config(
                 .transpose()?
                 .unwrap_or(false))
     {
-        return Err("切换地图或实例目录请先停止实例，或使用“保存并应用重启”".into());
+        return Err("切换地图或实例目录请先停止实例，或点击「重启」".into());
     }
     // 旧目录的配置不是新目录现有 INI 的比较基准。
     let previous = if new_directory {
@@ -116,17 +157,76 @@ pub(crate) fn save_config_with_operation_for_runtime(
     instance_id: &str,
     draft: InstanceConfigDraft,
     source_client_id: Option<String>,
-) -> Result<ServerInstance, String> {
+) -> Result<SavedInstance, String> {
     let _configuration_operation = runtime.begin_configuration_operation()?;
     let _operation = runtime.begin_lifecycle_operation(instance_id)?;
-    save_config_for_runtime(
-        app,
-        runtime,
-        instance_id,
-        draft,
-        source_client_id.as_deref(),
-        emit_instance_log,
-    )
+    let instance = runtime.with_instance_details(save_editor_config(runtime, instance_id, draft)?);
+    // 已原子写入的配置不因其他窗口接收事件失败而被标记成未保存。
+    let editor = editor_config(runtime, instance_id).ok();
+    if let Some(editor) = &editor {
+        let _ = publish_editor_snapshot(app, &instance, editor, source_client_id.as_deref());
+    }
+    Ok(SavedInstance { instance, editor })
+}
+
+pub(crate) fn save_editor_config(
+    runtime: &AppRuntime,
+    id: &str,
+    mut draft: InstanceConfigDraft,
+) -> Result<ServerInstance, String> {
+    let current = runtime.get_instance(id)?;
+    if !matches!(
+        current.status,
+        ServerStatus::Running | ServerStatus::Stopped | ServerStatus::Error
+    ) {
+        return Err("实例正在执行其他任务，请等待任务结束后再试".into());
+    }
+    if current.status == ServerStatus::Running || current.pid.is_some() {
+        // 保留旧进程的目录、端口和 RCON 凭据，直到该进程完成保存世界并退出。
+        validate_mods(&draft.mods)?;
+        draft.config = normalize_required_rcon_config(draft.config)?;
+        let next = runtime.validate_config_metadata(id, &draft.config, &draft.details)?;
+        if current.install_path != next.install_path
+            || current.map_code != next.map_code
+            || current.game_port != next.game_port
+            || current.rcon_port != next.rcon_port
+            || runtime.get_config(id)?.get("adminPassword") != draft.config.get("adminPassword")
+        {
+            runtime.defer_config(id, draft)?;
+            return Ok(current);
+        }
+    }
+    // 防火墙规则随启动、重启或安装更新一起核验，编辑端口时不提前开放端口。
+    write_instance_config(runtime, id, draft).map(|(saved, _)| saved)
+}
+
+pub(crate) fn apply_pending_config(
+    runtime: &AppRuntime,
+    id: &str,
+) -> Result<Option<ServerInstance>, String> {
+    let Some(draft) = runtime.pending_config(id)? else {
+        return Ok(None);
+    };
+    let _configuration = runtime.begin_configuration_operation()?;
+    write_instance_config(runtime, id, draft).map(|(saved, _)| Some(saved))
+}
+
+pub(crate) fn apply_after_stop(app: &AppHandle, runtime: &AppRuntime, id: &str) {
+    match apply_pending_config(runtime, id) {
+        Ok(None) => {}
+        Ok(Some(_)) => {
+            let _ = publish_instance_config_changed(app, runtime, id, None);
+        }
+        Err(error) => {
+            let _ = crate::command_events::emit_instance_log(
+                app,
+                runtime,
+                "管理器",
+                "warn",
+                &format!("实例 {id} 已停止，应用待重启配置失败：{error}"),
+            );
+        }
+    }
 }
 
 pub(crate) fn update_instance_mods_for_runtime(
@@ -136,8 +236,13 @@ pub(crate) fn update_instance_mods_for_runtime(
     mods: Vec<ModItem>,
 ) -> Result<Vec<ModItem>, String> {
     validate_mods(&mods)?;
-    let config = runtime.get_config(instance_id)?;
-    runtime.save_config_and_mods(instance_id, config, mods.clone(), &Default::default())?;
+    if let Some(mut pending) = runtime.pending_config(instance_id)? {
+        pending.mods = mods.clone();
+        runtime.defer_config(instance_id, pending)?;
+    } else {
+        let config = runtime.get_config(instance_id)?;
+        runtime.save_config_and_mods(instance_id, config, mods.clone(), &Default::default())?;
+    }
     publish_instance_config_changed(app, runtime, instance_id, None)?;
     publish_instances_changed(app);
     Ok(mods)
@@ -184,8 +289,8 @@ pub fn get_instance_mods(
     get_instance_mods_for_runtime(runtime.inner(), &instance_id)
 }
 
-#[tauri::command]
-pub fn save_instance_config(
+#[tauri::command(async)]
+pub(crate) fn save_instance_config(
     app: AppHandle,
     runtime: State<'_, AppRuntime>,
     instance_id: String,
@@ -193,7 +298,7 @@ pub fn save_instance_config(
     mods: Vec<ModItem>,
     details: Option<InstanceDetailsEdits>,
     source_client_id: Option<String>,
-) -> Result<ServerInstance, String> {
+) -> Result<SavedInstance, String> {
     save_config_with_operation_for_runtime(
         &app,
         runtime.inner(),
@@ -201,7 +306,6 @@ pub fn save_instance_config(
         InstanceConfigDraft::new(config, mods, details),
         source_client_id,
     )
-    .map(|instance| runtime.with_instance_details(instance))
 }
 
 #[tauri::command]
@@ -226,17 +330,27 @@ fn publish_instance_config_changed(
     source_client_id: Option<&str>,
 ) -> Result<(), String> {
     let instance = runtime.with_instance_details(runtime.get_instance(instance_id)?);
-    let config = runtime.get_config(instance_id)?;
-    let mods = runtime.get_mods(instance_id)?;
+    let editor = editor_config(runtime, instance_id)?;
+    publish_editor_snapshot(app, &instance, &editor, source_client_id)
+}
+
+fn publish_editor_snapshot(
+    app: &AppHandle,
+    instance: &ServerInstance,
+    editor: &EditorConfig,
+    source_client_id: Option<&str>,
+) -> Result<(), String> {
     publish_sync_event(
         app,
         INSTANCE_CONFIG_CHANGED_EVENT,
         json!({
-            "instanceId": instance_id,
+            "instanceId": instance.id,
             "sourceClientId": source_client_id,
             "instance": instance,
-            "config": config,
-            "mods": mods,
+            "config": editor.draft.config,
+            "mods": editor.draft.mods,
+            "details": editor.draft.details,
+            "pendingRestart": editor.pending_restart,
         }),
     )
 }
