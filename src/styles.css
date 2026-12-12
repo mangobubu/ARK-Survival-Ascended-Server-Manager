@@ -2487,10 +2487,25 @@ html.theme-light .item-stack-editor-table tbody tr:hover td {
   background: #f5fbff !important;
 }
 
-.api-plugin-manager { display: grid; gap: 12px; }
+.batch-config, .api-plugin-manager { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.batch-targets { display: flex; flex-wrap: wrap; gap: 6px; max-height: 88px; overflow-y: auto; }
+.batch-targets .ant-tag { white-space: normal; overflow-wrap: anywhere; margin: 0; }
+.batch-config__edits { max-height: 44vh; overflow-y: auto; }
+.batch-config__row {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center; gap: 12px; padding: 12px 4px; border-bottom: 1px solid #648aad38; overflow-wrap: anywhere;
+}
+.batch-config__row .ant-typography { font-size: 12px; }
+.batch-config__value { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.batch-config__value > :is(.ant-select, .ant-input, .ant-input-number, .ant-tag) { flex: 1; min-width: 0; max-width: 100%; }
+.batch-results { display: grid; gap: 8px; }
+.batch-results__list { display: grid; gap: 6px; max-height: 25vh; overflow-y: auto; overflow-wrap: anywhere; }
+.api-plugin-manager .batch-results__list { max-height: 120px; }
+.api-plugin-manager { max-height: calc(100vh - 135px); overflow-y: auto; }
 .api-plugin-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .api-plugin-toolbar .ant-input-affix-wrapper { flex: 1 1 210px; min-width: 140px; }
 .api-plugin-name { display: grid; min-width: 0; gap: 2px; }
+.api-plugin-status { display: inline-grid; justify-items: start; gap: 2px; }
 .api-plugin-name .ant-typography { font-size: 12px; }
 .api-plugin-link { padding: 0; border: 0; background: transparent; color: var(--ant-color-link, #2792cb); font: inherit; font-weight: 600; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .api-plugin-link:hover { text-decoration: underline; }

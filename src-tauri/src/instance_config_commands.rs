@@ -10,6 +10,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::{AppHandle, State};
 
+pub(crate) mod batch;
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct EditorConfig {
@@ -169,11 +171,7 @@ pub(crate) fn save_config_with_operation_for_runtime(
     Ok(SavedInstance { instance, editor })
 }
 
-pub(crate) fn save_editor_config(
-    runtime: &AppRuntime,
-    id: &str,
-    mut draft: InstanceConfigDraft,
-) -> Result<ServerInstance, String> {
+fn editable_instance(runtime: &AppRuntime, id: &str) -> Result<ServerInstance, String> {
     let current = runtime.get_instance(id)?;
     if !matches!(
         current.status,
@@ -181,6 +179,15 @@ pub(crate) fn save_editor_config(
     ) {
         return Err("实例正在执行其他任务，请等待任务结束后再试".into());
     }
+    Ok(current)
+}
+
+pub(crate) fn save_editor_config(
+    runtime: &AppRuntime,
+    id: &str,
+    mut draft: InstanceConfigDraft,
+) -> Result<ServerInstance, String> {
+    let current = editable_instance(runtime, id)?;
     if current.status == ServerStatus::Running || current.pid.is_some() {
         // 保留旧进程的目录、端口和 RCON 凭据，直到该进程完成保存世界并退出。
         validate_mods(&draft.mods)?;

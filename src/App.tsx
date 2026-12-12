@@ -1,5 +1,6 @@
 import { Suspense, lazy, type Key, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import {
+  AppstoreAddOutlined,
   CheckCircleOutlined,
   CloudDownloadOutlined,
   CloudServerOutlined,
@@ -81,6 +82,8 @@ import { ADD_INSTANCE_WINDOW_LABEL, MAIN_WINDOW_LABEL, RCON_WINDOW_LABEL_PREFIX 
 
 const { Text } = Typography
 const ConfigPanel = lazy(() => import('./ConfigPanel'))
+const BatchConfigDialog = lazy(() => import('./BatchConfigDialog'))
+const ApiPluginManager = lazy(() => import('./ApiPluginManager'))
 const ProfileImportDialog = lazy(() => import('./ProfileImportDialog'))
 const BACKEND_SYNC_WATCHDOG_INTERVAL_MS = 15_000
 const appVersionLabel = `v${__APP_VERSION__}`
@@ -130,6 +133,7 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
   const [instances, setInstances] = useState<ServerInstance[]>([])
   const [selectedId, setSelectedId] = useState('')
   const [selectedRows, setSelectedRows] = useState<Key[]>([])
+  const [batchDialog, setBatchDialog] = useState<'parameters' | 'plugins' | null>(null)
   const configNavigation = useRef<ConfigPanelNavigation>({ activeTab: 'basic', search: '', positions: {} })
   const clusterLogRef = useRef<ClusterLogHandle>(null)
   const [restarting, setRestarting] = useState(false)
@@ -842,13 +846,17 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
 
   const batchMenu = useMemo<MenuProps>(() => ({
     items: [
+      { key: 'parameters', label: '批量修改实例参数', icon: <SettingOutlined /> },
+      { key: 'plugins', label: '批量管理 API 插件', icon: <AppstoreAddOutlined /> },
+      { type: 'divider' },
       { key: 'install', label: '安装/更新所选', icon: <CloudDownloadOutlined /> },
       { key: 'backup', label: '备份所选', icon: <DatabaseOutlined /> },
       { key: 'refresh', label: '刷新所选状态', icon: <ReloadOutlined /> },
     ],
     onClick: async ({ key }) => {
-      if (key === 'install') {
+      if (key === 'parameters' || key === 'plugins' || key === 'install') {
         if (selectedItems.some(item => item.id === selectedIdRef.current) && !await ensureSaved()) return
+        if (key !== 'install') return setBatchDialog(key)
         void enqueueInstanceUpdates(selectedItems.map(item => item.id)).then(errors => {
           const accepted = selectedItems.length - errors.length
           if (accepted) messageApi.success(`已提交 ${accepted} 个安装/更新任务`)
@@ -1014,6 +1022,14 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
       />
 
       <AppChildDialog dialog={webDialog} onClose={closeWebDialog} />
+      {batchDialog && <Suspense fallback={null}>
+        {batchDialog === 'parameters'
+          ? <BatchConfigDialog instances={selectedItems} onClose={() => setBatchDialog(null)} onSaved={ids => {
+              if (ids.includes(selectedIdRef.current)) reloadEditor()
+              if (ids.length) void loadInstances().catch(error => messageApi.error(`刷新列表失败：${String(error)}`))
+            }} />
+          : <ApiPluginManager batch instances={selectedItems} onClose={() => setBatchDialog(null)} />}
+      </Suspense>}
       {profileImportOpen && <Suspense fallback={null}>
         <ProfileImportDialog onClose={() => setProfileImportOpen(false)} onImported={loadInstances} />
       </Suspense>}

@@ -1,11 +1,37 @@
-import { Button, Input, InputNumber, Select } from 'antd'
+import { Button, Input, InputNumber, Segmented, Select, Switch } from 'antd'
 import { memo, type ReactNode } from 'react'
 import { iniFields, iniFieldVisible, type InstanceMap } from './asaIniFields'
-import { Field } from './configPanelLayout'
+import { Field, NumberField } from './configPanelLayout'
+import commonFields from './commonConfigFields.json'
 import HostNetworkAddressSelect from './HostNetworkAddressSelect'
 import type { ServerConfig } from './types'
 
 type Change = <K extends keyof ServerConfig>(key: K, value: ServerConfig[K]) => void
+
+// 单实例与批量面板共用标签、提示、范围和选项。返回 Field 元素以保留配置搜索。
+export function renderCommonField(config: ServerConfig, onChange: Change) {
+  return (key: keyof typeof commonFields, disabled = false, tip?: string) => {
+    const field = commonFields[key]
+    const value = config[key]
+    let control: ReactNode
+    if (key === 'pve') {
+      control = <Segmented value={value ? 'pve' : 'pvp'} onChange={v => onChange(key, v === 'pve')}
+        options={[{ label: 'PvE', value: 'pve' }, { label: 'PvP', value: 'pvp' }]} />
+    } else if (key === 'restartTime') {
+      control = <Input type="time" value={config[key]} onChange={e => onChange(key, e.target.value)} />
+    } else if ('min' in field) {
+      control = <NumberField value={Number(value)} min={field.min} max={field.max} step={field.step}
+        addonAfter={'addonAfter' in field ? field.addonAfter : undefined}
+        disabled={disabled} onChange={v => onChange(key, v)} />
+    } else if ('options' in field) {
+      control = <Select<string> value={String(value)} options={field.options} onChange={v => onChange(key, v)}
+        showSearch={key === 'activeEvent' && { optionFilterProp: 'label' }} />
+    } else {
+      control = <Switch checked={Boolean(value)} onChange={v => onChange(key, v)} />
+    }
+    return <Field label={field.label} tip={tip ?? ('tip' in field ? field.tip : undefined)}>{control}</Field>
+  }
+}
 
 type IniFieldGroups = Record<string, typeof iniFields>
 

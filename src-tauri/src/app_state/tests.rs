@@ -217,7 +217,7 @@ fn available_test_ports() -> (u16, u16) {
     (ports[0], ports[1])
 }
 
-fn test_payload(install_path: &Path) -> AddInstancePayload {
+pub(crate) fn test_payload(install_path: &Path) -> AddInstancePayload {
     let (game_port, rcon_port) = available_test_ports();
     AddInstancePayload {
         id: None,

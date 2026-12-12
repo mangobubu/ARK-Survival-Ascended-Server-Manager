@@ -16,6 +16,127 @@ fn zip(files: &[(&str, &[u8])]) -> Cursor<Vec<u8>> {
     zip.finish().unwrap()
 }
 
+#[tokio::test]
+async fn 批量导入按实例分发并在更新时保留各自的数据() {
+    use crate::{
+        app_state::tests::{test_instance, test_runtime},
+        ark_config::server_binary_dir,
+        models::ServerStatus,
+    };
+    let temp = tempdir().unwrap();
+    let runtime = test_runtime(temp.path());
+    let root = |id: &str| server_binary_dir(&temp.path().join(id)).join("ArkApi/Plugins");
+    for id in ["a", "b", "running", "missing", "other"] {
+        let status = if id == "running" {
+            ServerStatus::Running
+        } else {
+            ServerStatus::Stopped
+        };
+        let mut instance = test_instance(id, status);
+        instance.pid = None;
+        instance.install_path = temp.path().join(id).to_string_lossy().into_owned();
+        let dir = server_binary_dir(Path::new(&instance.install_path));
+        fs::create_dir_all(dir.join("ArkApi")).unwrap();
+        fs::write(dir.join("ArkAscendedServer.exe"), b"test").unwrap();
+        if id != "missing" {
+            fs::write(dir.join(CORE), b"test").unwrap();
+            fs::write(dir.join("AsaApiLoader.exe"), b"test").unwrap();
+        }
+        runtime.upsert_instance(instance).unwrap();
+    }
+    let targets = |ids: &[&str], folder: Option<&str>| {
+        ids.iter()
+            .map(|id| Target {
+                instance_id: id.to_string(),
+                folder: folder.map(str::to_string),
+            })
+            .collect::<Vec<_>>()
+    };
+    let import = |source| Operation::Import {
+        resource_id: None,
+        source,
+    };
+    let package = zip(&[
+        ("Demo/Demo.dll", b"first"),
+        ("Demo/config.json", b"default"),
+    ]);
+    let path = temp.path().join("plugin.zip");
+    fs::write(&path, package.get_ref()).unwrap();
+    let desktop = || import(ImportSource::DesktopPath(path.clone()));
+    let selection = || targets(&["a", "running", "missing", "b"], None);
+    assert!(
+        distribute(&runtime, selection(), desktop(), false, true)
+            .await
+            .is_err()
+    );
+    assert!(
+        distribute(&runtime, targets(&["a", "a"], None), desktop(), true, true)
+            .await
+            .is_err()
+    );
+    assert!(!root("a").exists());
+    let first = distribute(&runtime, selection(), desktop(), true, true)
+        .await
+        .unwrap();
+    assert_eq!(first.len(), 4);
+    for result in first {
+        assert_eq!(
+            result.ok,
+            matches!(result.instance_id.as_str(), "a" | "b"),
+            "{result:?}"
+        );
+    }
+    for id in ["running", "missing", "other"] {
+        assert!(!root(id).exists());
+    }
+    for id in ["a", "b"] {
+        assert_eq!(fs::read(root(id).join("Demo/Demo.dll")).unwrap(), b"first");
+        fs::write(root(id).join("Demo/config.json"), id).unwrap();
+    }
+    let new = zip(&[("Demo.dll", b"second"), ("config.json", b"overwrite")]);
+    let web = import(ImportSource::ZipBase64(Base64::encode_string(
+        new.get_ref(),
+    )));
+    let second = distribute(&runtime, targets(&["a", "b"], None), web, false, true)
+        .await
+        .unwrap();
+    assert!(second.iter().all(|r| r.ok), "{second:?}");
+    for id in ["a", "b"] {
+        assert_eq!(fs::read(root(id).join("Demo/Demo.dll")).unwrap(), b"second");
+        assert_eq!(
+            fs::read_to_string(root(id).join("Demo/config.json")).unwrap(),
+            id
+        );
+    }
+    let mut remove = targets(&["a", "b"], Some("Demo"));
+    remove[0].folder = Some("..".into());
+    let results = distribute(&runtime, remove, Operation::Uninstall {}, false, true)
+        .await
+        .unwrap();
+    assert!(!results[0].ok && results[1].ok);
+    assert!(root("a").join("Demo/Demo.dll").is_file());
+    assert!(!root("b").join("Demo").exists());
+}
+
+#[test]
+fn 保持单实例插件请求兼容并拒绝批量目标携带路径() {
+    use serde_json::json;
+    for value in [
+        json!({"kind":"download","resourceId":1}),
+        json!({"kind":"import","source":{"zipBase64":"AA=="},"folder":"Demo"}),
+        json!({"kind":"uninstall","folder":"Demo"}),
+        json!({"kind":"associate","resourceId":2,"folder":"Demo"}),
+    ] {
+        assert!(
+            serde_json::from_value::<Action>(value.clone()).is_ok(),
+            "{value}"
+        );
+    }
+    assert!(
+        serde_json::from_value::<Target>(json!({"instanceId":"a","installPath":"other"})).is_err()
+    );
+}
+
 #[test]
 fn update_preserves_configuration_and_data_and_uninstalls_only_selected_plugin() {
     let temp = tempdir().unwrap();
@@ -181,6 +302,30 @@ fn renamed_update_keeps_both_directories_when_the_destination_is_occupied() {
     assert_eq!(fs::read(root.join("Demo/Demo.dll")).unwrap(), b"old");
     assert_eq!(fs::read(root.join("DemoASA/keep.txt")).unwrap(), b"other");
     assert!(!root.join("DemoASA/DemoASA.dll").exists());
+}
+
+#[test]
+fn 官网分发十台实例后重读均显示完整发布版本() {
+    let temp = tempdir().unwrap();
+    let file = zip(&[
+        ("Z-Pulse/Z-Pulse.dll", b"test only"),
+        ("Z-Pulse/PluginInfo.json", br#"{"Version":1.1}"#),
+    ]);
+    let mut operation = Prepared::Install {
+        package: package::prepare(file).unwrap(),
+        resource_id: Some(88),
+        version: Some("1.1.3".into()),
+        update_matching: false,
+    };
+    for i in 0..10 {
+        let root = temp.path().join(i.to_string()).join("ArkApi/Plugins");
+        operation
+            .apply(&root, None, &AtomicBool::new(false))
+            .unwrap();
+        let installed = installed::list(&root).unwrap();
+        assert_eq!(installed[0].version.as_deref(), Some("1.1.3"));
+        assert_eq!(installed[0].resource_id, Some(88));
+    }
 }
 
 #[test]

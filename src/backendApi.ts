@@ -252,6 +252,16 @@ export const listHostNetworkInterfaces = () =>
 export const getInstanceEditor = (instanceId: string) =>
   invokeCommand<InstanceEditorData>('get_instance_editor', { instanceId })
 
+export interface BatchOutcome {
+  instanceId: string
+  ok: boolean
+  message: string
+  skipped?: boolean
+}
+
+export const batchSaveInstanceConfig = (instanceIds: string[], patch: Partial<ServerConfig>) =>
+  invokeCommand<BatchOutcome[]>('batch_save_instance_config', { instanceIds, patch })
+
 type SavedInstance = ServerInstance & { editor?: InstanceEditorData | null }
 
 export async function saveInstanceConfig(
@@ -299,6 +309,12 @@ export const listInstalledApiPlugins = (instanceId: string) =>
 
 export const manageApiPlugin = (instanceId: string, action: ApiPluginAction) =>
   invokeCommand<string>('manage_api_plugin', { instanceId, action })
+
+export function batchManageApiPlugin(targets: { instanceId: string; folder?: string }[], action: ApiPluginAction) {
+  // 已安装的目录名可能因插件版本而异，每个目标单独传递。
+  const { folder: _, ...operation } = action
+  return invokeCommand<BatchOutcome[]>('batch_manage_api_plugin', { targets, action: operation })
+}
 
 // 停止确认框已列明操作对象，每个 Web 请求仍需单独领取一次性令牌。
 export async function stopConfirmedInstance(instanceId: string) {

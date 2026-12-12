@@ -29,8 +29,6 @@ import {
   Modal,
   Pagination,
   Progress,
-  Segmented,
-  Select,
   Space,
   Spin,
   Switch,
@@ -40,8 +38,8 @@ import {
   Typography,
   message,
 } from 'antd'
-import { activeEventOptions, getInstanceMapDisplay, getActiveModIds, getMapSelection, resolveMapSelection, serverMapsByCode } from './data'
-import { groupVisibleIniFields, renderIniFieldGroups } from './iniFieldControls'
+import { getInstanceMapDisplay, getActiveModIds, getMapSelection, resolveMapSelection, serverMapsByCode } from './data'
+import { groupVisibleIniFields, renderCommonField, renderIniFieldGroups } from './iniFieldControls'
 import ItemStackOverrideEditor from './itemStackOverrideEditor'
 import DirectoryReload from './DirectoryReload'
 import { statusMeta } from './appShell'
@@ -236,6 +234,7 @@ export default memo(function ConfigPanel({
   const [selectedCatalogMods, setSelectedCatalogMods] = useState<CurseForgeModSummary[]>([])
   const modRequestSequence = useRef(0)
   const set = onConfigChange
+  const commonField = renderCommonField(config, onConfigChange)
   const selection = details.map ?? getMapSelection(instance.mapCode, instance.map)
   const draftMap = details.map && resolveMapSelection(details.map)
   const map = draftMap?.name ?? instance.map
@@ -405,31 +404,31 @@ export default memo(function ConfigPanel({
         <Field label="集群共享目录" tip="-ClusterDirOverride 指向同一集群所有实例共用的目录" wide>
           <HostDirectoryInput commitOnBlur purpose="cluster" value={config.clusterDirOverride} onChange={(v) => set('clusterDirOverride', v)} />
         </Field>
-        <Field label="允许跨服传送"><Switch checked={config.crossTransfer} onChange={(v) => set('crossTransfer', v)} /></Field>
+        {commonField('crossTransfer')}
       </SectionCard>
 
       <SectionCard title="游戏规则与倍率" icon={<SafetyCertificateOutlined />}>
         {fields['游戏规则与倍率']}
         <div className="field-pair">
-          <Field label="游戏模式"><Segmented value={config.pve ? 'pve' : 'pvp'} onChange={(v) => set('pve', v === 'pve')} options={[{ label: 'PvE', value: 'pve' }, { label: 'PvP', value: 'pvp' }]} /></Field>
-          <Field label="最大玩家"><NumberField value={config.maxPlayers} min={1} max={250} onChange={(v) => set('maxPlayers', v)} /></Field>
+          {commonField('pve')}
+          {commonField('maxPlayers')}
         </div>
-        <Field label="难度覆盖" tip="OverrideOfficialDifficulty；5.0 通常对应野生恐龙最高 150 级"><NumberField value={config.difficulty} min={0.1} max={50} step={0.5} onChange={(v) => set('difficulty', v)} addonAfter="×30级" /></Field>
+        {commonField('difficulty')}
         <div className="field-pair">
-          <Field label="经验倍率"><NumberField value={config.xpMultiplier} min={0.1} max={100} step={0.1} onChange={(v) => set('xpMultiplier', v)} addonAfter="x" /></Field>
-          <Field label="驯服倍率"><NumberField value={config.tamingSpeed} min={0.1} max={100} step={0.5} onChange={(v) => set('tamingSpeed', v)} addonAfter="x" /></Field>
+          {commonField('xpMultiplier')}
+          {commonField('tamingSpeed')}
         </div>
-        <Field label="采集数量倍率" tip="HarvestAmountMultiplier；写入 GameUserSettings.ini，并同步加入启动参数兜底。ASA 官方 1x 若显示 +2，设置 5x 理论应为 +10。"><NumberField value={config.harvestAmount} min={0.1} max={100} step={0.5} onChange={(v) => set('harvestAmount', v)} addonAfter="x" /></Field>
-        <Field label="采集物耐久倍率" tip="HarvestHealthMultiplier；越高可采集的次数越多"><NumberField value={config.harvestHealthMultiplier} min={0.1} max={100} step={0.1} onChange={(v) => set('harvestHealthMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="硬核模式"><Switch checked={config.hardcore} onChange={(v) => set('hardcore', v)} /></Field>
-        <Field label="PvE 禁用友军伤害" tip="bPvEDisableFriendlyFire；仅 PvE 规则使用"><Switch checked={config.disableFriendlyFire} onChange={(v) => set('disableFriendlyFire', v)} /></Field>
-        <Field label="PvP/通用禁用友军伤害" tip="bDisableFriendlyFire；用于 PvP 或通用友军伤害规则"><Switch checked={config.disableFriendlyFirePvP} onChange={(v) => set('disableFriendlyFirePvP', v)} /></Field>
-        <Field label="允许 PvP Gamma"><Switch checked={config.enablePvPGamma} onChange={(v) => set('enablePvPGamma', v)} /></Field>
-        <Field label="显示命中标记"><Switch checked={config.allowHitMarkers} onChange={(v) => set('allowHitMarkers', v)} /></Field>
-        <Field label="允许第三人称"><Switch checked={config.thirdPerson} onChange={(v) => set('thirdPerson', v)} /></Field>
-        <Field label="显示准星"><Switch checked={config.crosshair} onChange={(v) => set('crosshair', v)} /></Field>
-        <Field label="地图显示玩家位置"><Switch checked={config.showMapPlayer} onChange={(v) => set('showMapPlayer', v)} /></Field>
-        <Field label="PvE 飞行生物叼取"><Switch checked={config.flyerCarry} onChange={(v) => set('flyerCarry', v)} /></Field>
+        {commonField('harvestAmount')}
+        {commonField('harvestHealthMultiplier')}
+        {commonField('hardcore')}
+        {commonField('disableFriendlyFire')}
+        {commonField('disableFriendlyFirePvP')}
+        {commonField('enablePvPGamma')}
+        {commonField('allowHitMarkers')}
+        {commonField('thirdPerson')}
+        {commonField('crosshair')}
+        {commonField('showMapPlayer')}
+        {commonField('flyerCarry')}
       </SectionCard>
 
       <SectionCard title="登录公告" icon={<SettingOutlined />} note="GameUserSettings.ini · MessageOfTheDay">
@@ -438,52 +437,50 @@ export default memo(function ConfigPanel({
 
       <SectionCard title="聊天与玩家体验" icon={<SafetyCertificateOutlined />} note="ServerSettings / Game.ini">
         {fields['聊天与玩家体验']}
-        <Field label="全局语音" tip="GlobalVoiceChat；开启后语音不受距离限制"><Switch checked={config.globalVoiceChat} onChange={(v) => set('globalVoiceChat', v)} /></Field>
-        <Field label="附近文字聊天" tip="ProximityChat；开启后文字聊天按附近距离传播"><Switch checked={config.proximityChat} onChange={(v) => set('proximityChat', v)} /></Field>
-        <Field label="显示玩家加入通知" tip="反向写入 DontAlwaysNotifyPlayerJoined；开启本项会写入 DontAlwaysNotifyPlayerJoined=False"><Switch checked={config.showPlayerJoinNotifications} onChange={(v) => set('showPlayerJoinNotifications', v)} /></Field>
-        <Field label="显示浮动伤害数字" tip="ShowFloatingDamageText"><Switch checked={config.showFloatingDamageText} onChange={(v) => set('showFloatingDamageText', v)} /></Field>
-        <Field label="强制隐藏 HUD" tip="ServerForceNoHUD；开启后服务端强制玩家隐藏 HUD"><Switch checked={config.serverForceNoHud} onChange={(v) => set('serverForceNoHud', v)} /></Field>
-        <Field label="战斗日志隐藏伤害来源" tip="AllowHideDamageSourceFromLogs"><Switch checked={config.allowHideDamageSourceFromLogs} onChange={(v) => set('allowHideDamageSourceFromLogs', v)} /></Field>
-        <Field label="阻止出生动画" tip="PreventSpawnAnimations"><Switch checked={config.preventSpawnAnimations} onChange={(v) => set('preventSpawnAnimations', v)} /></Field>
-        <Field label="禁用拍照模式" tip="bDisablePhotoMode"><Switch checked={config.disablePhotoMode} onChange={(v) => set('disablePhotoMode', v)} /></Field>
-        <Field label="拍照模式范围上限" tip="PhotoModeRangeLimit；禁用拍照模式时此值不生效">
-          <NumberField disabled={config.disablePhotoMode} value={config.photoModeRangeLimit} min={0} max={100000} step={100} onChange={(v) => set('photoModeRangeLimit', v)} />
-        </Field>
+        {commonField('globalVoiceChat')}
+        {commonField('proximityChat')}
+        {commonField('showPlayerJoinNotifications')}
+        {commonField('showFloatingDamageText')}
+        {commonField('serverForceNoHud')}
+        {commonField('allowHideDamageSourceFromLogs')}
+        {commonField('preventSpawnAnimations')}
+        {commonField('disablePhotoMode')}
+        {commonField('photoModeRangeLimit', config.disablePhotoMode)}
       </SectionCard>
 
       <SectionCard title="伤害、抗性与生存消耗" icon={<SafetyCertificateOutlined />} note="GameUserSettings.ini">
-        <Field label="玩家伤害倍率"><NumberField value={config.playerDamageMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('playerDamageMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="玩家抗性倍率" tip="数值越高，玩家受到的伤害越低"><NumberField value={config.playerResistanceMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('playerResistanceMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="野生生物伤害"><NumberField value={config.dinoDamageMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('dinoDamageMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="野生生物抗性"><NumberField value={config.dinoResistanceMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('dinoResistanceMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="驯养生物伤害"><NumberField value={config.tamedDinoDamageMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('tamedDinoDamageMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="驯养生物抗性"><NumberField value={config.tamedDinoResistanceMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('tamedDinoResistanceMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="玩家食物消耗"><NumberField value={config.playerFoodDrainMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('playerFoodDrainMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="玩家水分消耗"><NumberField value={config.playerWaterDrainMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('playerWaterDrainMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="玩家耐力消耗"><NumberField value={config.playerStaminaDrainMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('playerStaminaDrainMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="生物食物消耗"><NumberField value={config.dinoFoodDrainMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('dinoFoodDrainMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="生物耐力消耗"><NumberField value={config.dinoStaminaDrainMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('dinoStaminaDrainMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="玩家生命恢复" tip="PlayerCharacterHealthRecoveryMultiplier"><NumberField value={config.playerHealthRecoveryMultiplier} min={0} max={100} step={0.1} onChange={(v) => set('playerHealthRecoveryMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="生物生命恢复" tip="DinoCharacterHealthRecoveryMultiplier"><NumberField value={config.dinoHealthRecoveryMultiplier} min={0} max={100} step={0.1} onChange={(v) => set('dinoHealthRecoveryMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="氧气游泳速度属性倍率" tip="OxygenSwimSpeedStatMultiplier"><NumberField value={config.oxygenSwimSpeedStatMultiplier} min={0} max={100} step={0.1} onChange={(v) => set('oxygenSwimSpeedStatMultiplier', v)} addonAfter="x" /></Field>
+        {commonField('playerDamageMultiplier')}
+        {commonField('playerResistanceMultiplier')}
+        {commonField('dinoDamageMultiplier')}
+        {commonField('dinoResistanceMultiplier')}
+        {commonField('tamedDinoDamageMultiplier')}
+        {commonField('tamedDinoResistanceMultiplier')}
+        {commonField('playerFoodDrainMultiplier')}
+        {commonField('playerWaterDrainMultiplier')}
+        {commonField('playerStaminaDrainMultiplier')}
+        {commonField('dinoFoodDrainMultiplier')}
+        {commonField('dinoStaminaDrainMultiplier')}
+        {commonField('playerHealthRecoveryMultiplier')}
+        {commonField('dinoHealthRecoveryMultiplier')}
+        {commonField('oxygenSwimSpeedStatMultiplier')}
       </SectionCard>
 
       <SectionCard title="资源、物品与战利品" icon={<CloudSyncOutlined />} note="常用倍率">
         {fields['资源、物品与战利品']}
-        <Field label="资源玩家刷新半径"><NumberField value={config.resourceNoReplenishRadiusPlayers} min={0.01} max={100} step={0.1} onChange={(v) => set('resourceNoReplenishRadiusPlayers', v)} addonAfter="x" /></Field>
-        <Field label="资源建筑刷新半径"><NumberField value={config.resourceNoReplenishRadiusStructures} min={0.01} max={100} step={0.1} onChange={(v) => set('resourceNoReplenishRadiusStructures', v)} addonAfter="x" /></Field>
-        <Field label="作物生长速度"><NumberField value={config.cropGrowthSpeedMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('cropGrowthSpeedMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="作物腐坏速度"><NumberField value={config.cropDecaySpeedMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('cropDecaySpeedMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="补给箱品质"><NumberField value={config.supplyCrateLootQualityMultiplier} min={0.1} max={5} step={0.1} onChange={(v) => set('supplyCrateLootQualityMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="钓鱼战利品品质"><NumberField value={config.fishingLootQualityMultiplier} min={0.1} max={5} step={0.1} onChange={(v) => set('fishingLootQualityMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="燃料消耗间隔" tip="越高燃料使用越慢"><NumberField value={config.fuelConsumptionIntervalMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('fuelConsumptionIntervalMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="钳制物品腐坏时间" tip="ClampItemSpoilingTimes"><Switch checked={config.clampItemSpoilingTimes} onChange={(v) => set('clampItemSpoilingTimes', v)} /></Field>
-        <Field label="钳制资源采集伤害" tip="ClampResourceHarvestDamage"><Switch checked={config.clampResourceHarvestDamage} onChange={(v) => set('clampResourceHarvestDamage', v)} /></Field>
-        <Field label="随机补给箱落点" tip="RandomSupplyCratePoints"><Switch checked={config.randomSupplyCratePoints} onChange={(v) => set('randomSupplyCratePoints', v)} /></Field>
-        <Field label="物品叠加/堆叠倍率" tip="ItemStackSizeMultiplier；全局物品堆叠倍率，1 表示默认叠加数量"><NumberField value={config.itemStackSizeMultiplier} min={0.1} max={1000} step={0.5} onChange={(v) => set('itemStackSizeMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="食物腐坏时间"><NumberField value={config.globalSpoilingTimeMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('globalSpoilingTimeMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="掉落物分解时间"><NumberField value={config.globalItemDecompositionTimeMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('globalItemDecompositionTimeMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="尸体分解时间"><NumberField value={config.globalCorpseDecompositionTimeMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('globalCorpseDecompositionTimeMultiplier', v)} addonAfter="x" /></Field>
+        {commonField('resourceNoReplenishRadiusPlayers')}
+        {commonField('resourceNoReplenishRadiusStructures')}
+        {commonField('cropGrowthSpeedMultiplier')}
+        {commonField('cropDecaySpeedMultiplier')}
+        {commonField('supplyCrateLootQualityMultiplier')}
+        {commonField('fishingLootQualityMultiplier')}
+        {commonField('fuelConsumptionIntervalMultiplier')}
+        {commonField('clampItemSpoilingTimes')}
+        {commonField('clampResourceHarvestDamage')}
+        {commonField('randomSupplyCratePoints')}
+        {commonField('itemStackSizeMultiplier')}
+        {commonField('globalSpoilingTimeMultiplier')}
+        {commonField('globalItemDecompositionTimeMultiplier')}
+        {commonField('globalCorpseDecompositionTimeMultiplier')}
       </SectionCard>
 
       <SectionCard title="物品单独叠加覆盖" icon={<CodeOutlined />} note="Game.ini">
@@ -515,14 +512,14 @@ export default memo(function ConfigPanel({
       </SectionCard>
 
       <SectionCard title="自动化与维护" icon={<HistoryOutlined />}>
-        <Field label="自动重启"><Switch checked={config.autoRestart} onChange={(v) => set('autoRestart', v)} /></Field>
-        <Field label="每日重启时间"><Input type="time" value={config.restartTime} onChange={(e) => set('restartTime', e.target.value)} /></Field>
-        <Field label="定时保存间隔"><NumberField value={config.saveInterval} min={5} max={120} onChange={(v) => set('saveInterval', v)} addonAfter="分钟" /></Field>
-        <Field label="备份保留天数"><NumberField value={config.backupRetention} min={1} max={90} onChange={(v) => set('backupRetention', v)} addonAfter="天" /></Field>
-        <Field label="管理器启动时更新服务端"><Switch checked={config.autoUpdateServer} onChange={(v) => set('autoUpdateServer', v)} /></Field>
-        <Field label="启动前更新 MOD"><Switch checked={config.autoUpdateMods} onChange={(v) => set('autoUpdateMods', v)} /></Field>
-        <Field label="崩溃后自动重启"><Switch checked={config.restartOnCrash} onChange={(v) => set('restartOnCrash', v)} /></Field>
-        <Field label="停止前强制保存"><Switch checked={config.saveOnStop} onChange={(v) => set('saveOnStop', v)} /></Field>
+        {commonField('autoRestart')}
+        {commonField('restartTime')}
+        {commonField('saveInterval')}
+        {commonField('backupRetention')}
+        {commonField('autoUpdateServer')}
+        {commonField('autoUpdateMods')}
+        {commonField('restartOnCrash')}
+        {commonField('saveOnStop')}
         <Alert type="info" showIcon title="配置会自动保存。运行中的实例需要重启才能使大多数参数生效。" />
       </SectionCard>
     </>
@@ -532,31 +529,31 @@ export default memo(function ConfigPanel({
     <>
       <SectionCard title="世界节奏与生态" icon={<CloudSyncOutlined />} note="GameUserSettings.ini">
         <div className="field-pair">
-          <Field label="昼夜周期速度"><NumberField value={config.dayCycleSpeed} min={0.1} max={10} step={0.1} onChange={(v) => set('dayCycleSpeed', v)} addonAfter="x" /></Field>
-          <Field label="白天时间速度"><NumberField value={config.dayTimeSpeed} min={0.1} max={10} step={0.1} onChange={(v) => set('dayTimeSpeed', v)} addonAfter="x" /></Field>
+          {commonField('dayCycleSpeed')}
+          {commonField('dayTimeSpeed')}
         </div>
         <div className="field-pair">
-          <Field label="夜间时间速度"><NumberField value={config.nightTimeSpeed} min={0.1} max={10} step={0.1} onChange={(v) => set('nightTimeSpeed', v)} addonAfter="x" /></Field>
-          <Field label="资源刷新周期" tip="数值越小，资源刷新越快"><NumberField value={config.resourceRespawn} min={0.01} max={10} step={0.1} onChange={(v) => set('resourceRespawn', v)} addonAfter="x" /></Field>
+          {commonField('nightTimeSpeed')}
+          {commonField('resourceRespawn')}
         </div>
-        <Field label="野生恐龙数量"><NumberField value={config.dinoCount} min={0.1} max={10} step={0.1} onChange={(v) => set('dinoCount', v)} addonAfter="x" /></Field>
-        <Field label="最大驯养数量"><NumberField value={config.maxTamedDinos} min={0} max={50000} step={100} onChange={(v) => set('maxTamedDinos', v)} /></Field>
-        <Field label="下次启动清除野生恐龙" tip="仅执行一次 -ForceRespawnDinos"><Switch checked={config.destroyWildDinos} onChange={(v) => set('destroyWildDinos', v)} /></Field>
+        {commonField('dinoCount')}
+        {commonField('maxTamedDinos')}
+        {commonField('destroyWildDinos')}
       </SectionCard>
 
       <SectionCard title="繁殖与成长" icon={<BugOutlined />} note="Game.ini">
-        <Field label="交配间隔" tip="数值越小，下一次交配越快"><NumberField value={config.matingInterval} min={0.001} max={100} step={0.05} onChange={(v) => set('matingInterval', v)} addonAfter="x" /></Field>
-        <Field label="交配过程速度"><NumberField value={config.matingSpeedMultiplier} min={0.01} max={1000} step={0.1} onChange={(v) => set('matingSpeedMultiplier', v)} addonAfter="x" /></Field>
+        {commonField('matingInterval')}
+        {commonField('matingSpeedMultiplier')}
         <div className="field-pair">
-          <Field label="孵化速度"><NumberField value={config.eggHatchSpeed} min={0.1} max={1000} step={1} onChange={(v) => set('eggHatchSpeed', v)} addonAfter="x" /></Field>
-          <Field label="幼崽成长速度"><NumberField value={config.babyMatureSpeed} min={0.1} max={1000} step={1} onChange={(v) => set('babyMatureSpeed', v)} addonAfter="x" /></Field>
+          {commonField('eggHatchSpeed')}
+          {commonField('babyMatureSpeed')}
         </div>
-        <Field label="留痕互动间隔" tip="数值越小，留痕互动越频繁"><NumberField value={config.cuddleInterval} min={0.001} max={10} step={0.05} onChange={(v) => set('cuddleInterval', v)} addonAfter="x" /></Field>
-        <Field label="幼崽食物消耗"><NumberField value={config.babyFoodConsumption} min={0.01} max={100} step={0.1} onChange={(v) => set('babyFoodConsumption', v)} addonAfter="x" /></Field>
-        <Field label="产蛋间隔"><NumberField value={config.layEggIntervalMultiplier} min={0.001} max={100} step={0.1} onChange={(v) => set('layEggIntervalMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="留痕宽限期"><NumberField value={config.babyCuddleGracePeriodMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('babyCuddleGracePeriodMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="错过留痕损失速度"><NumberField value={config.babyCuddleLoseImprintQualitySpeedMultiplier} min={0} max={100} step={0.1} onChange={(v) => set('babyCuddleLoseImprintQualitySpeedMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="留痕属性加成"><NumberField value={config.babyImprintingStatScaleMultiplier} min={0} max={100} step={0.1} onChange={(v) => set('babyImprintingStatScaleMultiplier', v)} addonAfter="x" /></Field>
+        {commonField('cuddleInterval')}
+        {commonField('babyFoodConsumption')}
+        {commonField('layEggIntervalMultiplier')}
+        {commonField('babyCuddleGracePeriodMultiplier')}
+        {commonField('babyCuddleLoseImprintQualitySpeedMultiplier')}
+        {commonField('babyImprintingStatScaleMultiplier')}
         <Field
           label="单次留痕量（一次满留痕）"
           tip="对应 Game.ini 的 BabyImprintAmountMultiplier；倍率越高，每次留痕增加越多。想一次留痕留满可设为 100，并将留痕互动间隔同步压到 0.01。"
@@ -574,11 +571,11 @@ export default memo(function ConfigPanel({
             </Button>
           </Space>
         </Field>
-        <Field label="任何人可照料幼崽"><Switch checked={config.allowAnyoneBabyImprintCuddle} onChange={(v) => set('allowAnyoneBabyImprintCuddle', v)} /></Field>
-        <Field label="禁用留痕属性加成" tip="DisableImprintDinoBuff；开启后即使完成留痕，也不应用留痕骑乘属性加成"><Switch checked={config.disableImprintDinoBuff} onChange={(v) => set('disableImprintDinoBuff', v)} /></Field>
-        <Field label="阻止配偶加成" tip="PreventMateBoost"><Switch checked={config.preventMateBoost} onChange={(v) => set('preventMateBoost', v)} /></Field>
-        <Field label="排泄间隔" tip="PoopIntervalMultiplier；数值越小排泄越频繁"><NumberField value={config.poopIntervalMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('poopIntervalMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="野生生物食物消耗" tip="WildDinoCharacterFoodDrainMultiplier"><NumberField value={config.wildDinoFoodDrainMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('wildDinoFoodDrainMultiplier', v)} addonAfter="x" /></Field>
+        {commonField('allowAnyoneBabyImprintCuddle')}
+        {commonField('disableImprintDinoBuff')}
+        {commonField('preventMateBoost')}
+        {commonField('poopIntervalMultiplier')}
+        {commonField('wildDinoFoodDrainMultiplier')}
       </SectionCard>
 
       <SectionCard title="玩家每级属性成长" icon={<SettingOutlined />} note="Game.ini">
@@ -587,59 +584,51 @@ export default memo(function ConfigPanel({
 
       <SectionCard title="经验与制作" icon={<SettingOutlined />} note="Game.ini">
         {fields['经验与制作']}
-        <Field label="通用经验倍率" tip="GenericXPMultiplier"><NumberField value={config.genericXpMultiplier} min={0} max={1000} step={0.1} onChange={(v) => set('genericXpMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="采集经验倍率" tip="HarvestXPMultiplier"><NumberField value={config.harvestXpMultiplier} min={0} max={1000} step={0.1} onChange={(v) => set('harvestXpMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="击杀经验倍率" tip="KillXPMultiplier"><NumberField value={config.killXpMultiplier} min={0} max={1000} step={0.1} onChange={(v) => set('killXpMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="特殊经验倍率" tip="SpecialXPMultiplier"><NumberField value={config.specialXpMultiplier} min={0} max={1000} step={0.1} onChange={(v) => set('specialXpMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="制作经验倍率" tip="CraftXPMultiplier"><NumberField value={config.craftXpMultiplier} min={0} max={1000} step={0.1} onChange={(v) => set('craftXpMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="制作技能加成倍率" tip="CraftingSkillBonusMultiplier"><NumberField value={config.craftingSkillBonusMultiplier} min={0} max={1000} step={0.1} onChange={(v) => set('craftingSkillBonusMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="自定义食谱效果倍率" tip="CustomRecipeEffectivenessMultiplier"><NumberField value={config.customRecipeEffectivenessMultiplier} min={0} max={1000} step={0.1} onChange={(v) => set('customRecipeEffectivenessMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="自定义食谱技能倍率" tip="CustomRecipeSkillMultiplier"><NumberField value={config.customRecipeSkillMultiplier} min={0} max={1000} step={0.1} onChange={(v) => set('customRecipeSkillMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="允许无限洗点" tip="bAllowUnlimitedRespecs"><Switch checked={config.allowUnlimitedRespecs} onChange={(v) => set('allowUnlimitedRespecs', v)} /></Field>
-        <Field label="显示创造模式" tip="bShowCreativeMode"><Switch checked={config.showCreativeMode} onChange={(v) => set('showCreativeMode', v)} /></Field>
-        <Field label="头发生长速度" tip="HairGrowthSpeedMultiplier"><NumberField value={config.hairGrowthSpeedMultiplier} min={0} max={100} step={0.1} onChange={(v) => set('hairGrowthSpeedMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="最大坠落速度倍率" tip="MaxFallSpeedMultiplier"><NumberField value={config.maxFallSpeedMultiplier} min={0} max={100} step={0.1} onChange={(v) => set('maxFallSpeedMultiplier', v)} addonAfter="x" /></Field>
+        {commonField('genericXpMultiplier')}
+        {commonField('harvestXpMultiplier')}
+        {commonField('killXpMultiplier')}
+        {commonField('specialXpMultiplier')}
+        {commonField('craftXpMultiplier')}
+        {commonField('craftingSkillBonusMultiplier')}
+        {commonField('customRecipeEffectivenessMultiplier')}
+        {commonField('customRecipeSkillMultiplier')}
+        {commonField('allowUnlimitedRespecs')}
+        {commonField('showCreativeMode')}
+        {commonField('hairGrowthSpeedMultiplier')}
+        {commonField('maxFallSpeedMultiplier')}
       </SectionCard>
 
       <SectionCard title="建筑、部落与衰减" icon={<ApartmentOutlined />} note="Game.ini / ServerSettings">
         {fields['建筑、部落与衰减']}
         <div className="field-pair">
-          <Field label="范围内建筑上限"><NumberField value={config.structureLimit} min={100} max={100000} step={100} onChange={(v) => set('structureLimit', v)} /></Field>
-          <Field label="平台建筑倍率"><NumberField value={config.platformStructureMultiplier} min={0.1} max={10} step={0.1} onChange={(v) => set('platformStructureMultiplier', v)} addonAfter="x" /></Field>
+          {commonField('structureLimit')}
+          {commonField('platformStructureMultiplier')}
         </div>
-        <Field label="平台鞍建造区域边界" tip="PlatformSaddleBuildAreaBoundsMultiplier"><NumberField value={config.platformSaddleBuildAreaBoundsMultiplier} min={0.1} max={100} step={0.1} onChange={(v) => set('platformSaddleBuildAreaBoundsMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="建筑承伤倍率" tip="StructureResistanceMultiplier；数值越高建筑受到的伤害越高，0.5 表示承受一半伤害"><NumberField value={config.structureResistanceMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('structureResistanceMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="禁用建筑碰撞检测"><Switch checked={config.disablePlacementCollision} onChange={(v) => set('disablePlacementCollision', v)} /></Field>
-        <Field label="PvE 允许在补给箱附近建筑" tip="仅在 PvE 模式生效；允许玩家在补给箱投放点附近放置建筑">
-          <Switch checked={config.pveAllowStructuresAtSupplyDrops} onChange={(v) => set('pveAllowStructuresAtSupplyDrops', v)} />
-        </Field>
-        <Field label="启用重点资源区建筑禁区" tip="开启后禁止在地图预设的资源富集区建筑，不是禁止在所有资源节点周围建筑">
-          <Switch checked={config.enableExtraStructurePreventionVolumes} onChange={(v) => set('enableExtraStructurePreventionVolumes', v)} />
-        </Field>
-        <Field label="最大部落人数"><NumberField value={config.maxTribeSize} min={0} max={500} onChange={(v) => set('maxTribeSize', v)} /></Field>
-        <Field label="允许部落联盟"><Switch checked={config.tribeAlliances} onChange={(v) => set('tribeAlliances', v)} /></Field>
-        <Field label="PvE 洞穴建造"><Switch checked={config.allowCaveBuildingPvE} onChange={(v) => set('allowCaveBuildingPvE', v)} /></Field>
-        <Field label="PvP 洞穴建造"><Switch checked={config.allowCaveBuildingPvP} onChange={(v) => set('allowCaveBuildingPvP', v)} /></Field>
-        <Field label="建筑维修冷却"><NumberField value={config.structureDamageRepairCooldown} min={0} max={86400} onChange={(v) => set('structureDamageRepairCooldown', v)} addonAfter="秒" /></Field>
-        <Field label="始终可拾起建筑物" tip="对应 AlwaysAllowStructurePickup；开启后不再限制建筑放置后的快速拾取时间窗口">
-          <Switch checked={config.alwaysAllowStructurePickup} onChange={(v) => set('alwaysAllowStructurePickup', v)} />
-        </Field>
-        <Field label="建筑可拾取时间" tip={config.alwaysAllowStructurePickup ? '已开启始终可拾起建筑物，此时间窗口不再生效' : '建筑放置后允许快速拾取的时间窗口'}>
-          <NumberField disabled={config.alwaysAllowStructurePickup} value={config.structurePickupTimeAfterPlacement} min={0} max={86400} onChange={(v) => set('structurePickupTimeAfterPlacement', v)} addonAfter="秒" />
-        </Field>
-        <Field label="拾取长按时间"><NumberField value={config.structurePickupHoldDuration} min={0} max={60} step={0.1} onChange={(v) => set('structurePickupHoldDuration', v)} addonAfter="秒" /></Field>
-        <Field label="旧建筑摧毁周期"><NumberField value={config.autoDestroyOldStructuresMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('autoDestroyOldStructuresMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="孤立建筑快速衰减"><Switch checked={config.fastDecayUnsnappedCoreStructures} onChange={(v) => set('fastDecayUnsnappedCoreStructures', v)} /></Field>
-        <Field label="区域发电机上限"><NumberField value={config.limitGeneratorsNum} min={0} max={1000} onChange={(v) => set('limitGeneratorsNum', v)} /></Field>
-        <Field label="发电机限制范围"><NumberField value={config.limitGeneratorsRange} min={0} max={1000000} step={100} onChange={(v) => set('limitGeneratorsRange', v)} /></Field>
-        <Field label="允许附着多个 C4" tip="AllowMultipleAttachedC4"><Switch checked={config.allowMultipleAttachedC4} onChange={(v) => set('allowMultipleAttachedC4', v)} /></Field>
-        <Field label="强制锁定所有建筑" tip="ForceAllStructureLocking"><Switch checked={config.forceAllStructureLocking} onChange={(v) => set('forceAllStructureLocking', v)} /></Field>
-        <Field label="禁用无线制作" tip="bDisableWirelessCrafting"><Switch checked={config.disableWirelessCrafting} onChange={(v) => set('disableWirelessCrafting', v)} /></Field>
-        <Field label="无线制作范围覆盖" tip="WirelessCraftingRangeOverride；禁用无线制作时此值不生效"><NumberField disabled={config.disableWirelessCrafting} value={config.wirelessCraftingRangeOverride} min={0} max={100000} step={100} onChange={(v) => set('wirelessCraftingRangeOverride', v)} /></Field>
-        <Field label="平台鞍允许低温冰箱"><Switch checked={config.allowCryoFridgeOnSaddle} onChange={(v) => set('allowCryoFridgeOnSaddle', v)} /></Field>
-        <Field label="关闭冷冻舱敌人检测"><Switch checked={config.disableCryopodEnemyCheck} onChange={(v) => set('disableCryopodEnemyCheck', v)} /></Field>
-        <Field label="取消低温冰箱要求"><Switch checked={config.disableCryopodFridgeRequirement} onChange={(v) => set('disableCryopodFridgeRequirement', v)} /></Field>
-        <Field label="取消冷冻舱冷却"><Switch checked={config.disableCryopodCooldown} onChange={(v) => set('disableCryopodCooldown', v)} /></Field>
+        {commonField('platformSaddleBuildAreaBoundsMultiplier')}
+        {commonField('structureResistanceMultiplier')}
+        {commonField('disablePlacementCollision')}
+        {commonField('pveAllowStructuresAtSupplyDrops')}
+        {commonField('enableExtraStructurePreventionVolumes')}
+        {commonField('maxTribeSize')}
+        {commonField('tribeAlliances')}
+        {commonField('allowCaveBuildingPvE')}
+        {commonField('allowCaveBuildingPvP')}
+        {commonField('structureDamageRepairCooldown')}
+        {commonField('alwaysAllowStructurePickup')}
+        {commonField('structurePickupTimeAfterPlacement', config.alwaysAllowStructurePickup, config.alwaysAllowStructurePickup ? '已开启始终可拾起建筑物，此时间窗口不再生效' : '建筑放置后允许快速拾取的时间窗口')}
+        {commonField('structurePickupHoldDuration')}
+        {commonField('autoDestroyOldStructuresMultiplier')}
+        {commonField('fastDecayUnsnappedCoreStructures')}
+        {commonField('limitGeneratorsNum')}
+        {commonField('limitGeneratorsRange')}
+        {commonField('allowMultipleAttachedC4')}
+        {commonField('forceAllStructureLocking')}
+        {commonField('disableWirelessCrafting')}
+        {commonField('wirelessCraftingRangeOverride', config.disableWirelessCrafting)}
+        {commonField('allowCryoFridgeOnSaddle')}
+        {commonField('disableCryopodEnemyCheck')}
+        {commonField('disableCryopodFridgeRequirement')}
+        {commonField('disableCryopodCooldown')}
       </SectionCard>
 
       <SectionCard title="低温医院" icon={<BugOutlined />} note="GameUserSettings.ini">
@@ -652,52 +641,44 @@ export default memo(function ConfigPanel({
 
       <SectionCard title="生物、飞行与冷冻舱" icon={<BugOutlined />} note="GameUserSettings.ini / Game.ini / 启动参数">
         {fields['生物、飞行与冷冻舱']}
-        <Field label="玩家/非飞行生物速度升级" tip="bAllowSpeedLeveling；允许玩家与非飞行生物将属性点投入移动速度，ASA 中飞行生物速度升级也依赖此开关">
-          <Switch checked={config.allowSpeedLeveling} onChange={(v) => set('allowSpeedLeveling', v)} />
-        </Field>
-        <Field label="飞行生物速度升级" tip="AllowFlyerSpeedLeveling；ASA 中还需要同时开启“玩家/非飞行生物速度升级”才会生效">
-          <Switch checked={config.allowFlyerSpeedLeveling} onChange={(v) => set('allowFlyerSpeedLeveling', v)} />
-        </Field>
-        <Field label="强制允许洞穴飞行"><Switch checked={config.forceAllowCaveFlyers} onChange={(v) => set('forceAllowCaveFlyers', v)} /></Field>
-        <Field label="骑乘飞行生物恢复耐力"><Switch checked={config.allowFlyingStaminaRecovery} onChange={(v) => set('allowFlyingStaminaRecovery', v)} /></Field>
-        <Field label="突袭生物食物消耗"><NumberField value={config.raidDinoFoodDrainMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('raidDinoFoodDrainMultiplier', v)} addonAfter="x" /></Field>
-        <Field label="允许喂养突袭生物" tip="AllowRaidDinoFeeding"><Switch checked={config.allowRaidDinoFeeding} onChange={(v) => set('allowRaidDinoFeeding', v)} /></Field>
-        <Field label="个人驯养数量上限" tip="MaxPersonalTamedDinos；0 表示不设置个人上限"><NumberField value={config.maxPersonalTamedDinos} min={0} max={100000} step={100} onChange={(v) => set('maxPersonalTamedDinos', v)} /></Field>
-        <Field label="驯养生物软上限" tip="MaxTamedDinos_SoftTameLimit"><NumberField value={config.maxTamedDinosSoftTameLimit} min={0} max={100000} step={100} onChange={(v) => set('maxTamedDinosSoftTameLimit', v)} /></Field>
-        <Field label="软上限删除倒计时" tip="MaxTamedDinos_SoftTameLimit_CountdownForDeletionDuration；单位秒"><NumberField value={config.maxTamedDinosSoftTameLimitCountdown} min={0} max={31536000} step={3600} onChange={(v) => set('maxTamedDinosSoftTameLimitCountdown', v)} addonAfter="秒" /></Field>
-        <Field label="超软上限销毁驯养生物" tip="DestroyTamesOverTheSoftTameLimit；危险：达到软上限后会按倒计时删除驯养生物"><Switch checked={config.destroyTamesOverSoftTameLimit} onChange={(v) => set('destroyTamesOverSoftTameLimit', v)} /></Field>
-        <Field label="生物升级动画" tip="bUseDinoLevelUpAnimations"><Switch checked={config.useDinoLevelUpAnimations} onChange={(v) => set('useDinoLevelUpAnimations', v)} /></Field>
+        {commonField('allowSpeedLeveling')}
+        {commonField('allowFlyerSpeedLeveling')}
+        {commonField('forceAllowCaveFlyers')}
+        {commonField('allowFlyingStaminaRecovery')}
+        {commonField('raidDinoFoodDrainMultiplier')}
+        {commonField('allowRaidDinoFeeding')}
+        {commonField('maxPersonalTamedDinos')}
+        {commonField('maxTamedDinosSoftTameLimit')}
+        {commonField('maxTamedDinosSoftTameLimitCountdown')}
+        {commonField('destroyTamesOverSoftTameLimit')}
+        {commonField('useDinoLevelUpAnimations')}
       </SectionCard>
 
       <SectionCard title="玩家、疾病与部落" icon={<SafetyCertificateOutlined />} note="服务器规则">
         {fields['玩家、疾病与部落']}
-        <Field label="踢出挂机玩家"><Switch checked={config.enableIdlePlayerKick} onChange={(v) => set('enableIdlePlayerKick', v)} /></Field>
-        <Field label="挂机踢出时间"><NumberField value={config.kickIdlePlayersPeriod} min={60} max={86400} step={60} onChange={(v) => set('kickIdlePlayersPeriod', v)} addonAfter="秒" /></Field>
-        <Field label="启用疾病"><Switch checked={config.enableDiseases} onChange={(v) => set('enableDiseases', v)} /></Field>
-        <Field label="疾病不永久保留"><Switch checked={config.nonPermanentDiseases} onChange={(v) => set('nonPermanentDiseases', v)} /></Field>
-        <Field label="部落改名冷却"><NumberField value={config.tribeNameChangeCooldown} min={0} max={365} onChange={(v) => set('tribeNameChangeCooldown', v)} addonAfter="天" /></Field>
-        <Field label="每部落联盟上限" tip="0 表示不限制"><NumberField value={config.maxAlliancesPerTribe} min={0} max={1000} onChange={(v) => set('maxAlliancesPerTribe', v)} /></Field>
-        <Field label="每联盟部落上限" tip="0 表示不限制"><NumberField value={config.maxTribesPerAlliance} min={0} max={1000} onChange={(v) => set('maxTribesPerAlliance', v)} /></Field>
+        {commonField('enableIdlePlayerKick')}
+        {commonField('kickIdlePlayersPeriod')}
+        {commonField('enableDiseases')}
+        {commonField('nonPermanentDiseases')}
+        {commonField('tribeNameChangeCooldown')}
+        {commonField('maxAlliancesPerTribe')}
+        {commonField('maxTribesPerAlliance')}
       </SectionCard>
 
       <SectionCard title="离线保护与衰减" icon={<HistoryOutlined />} note="ServerSettings">
         {fields['离线保护与衰减']}
-        <Field label="启用离线突袭保护" tip="PreventOfflinePvP"><Switch checked={config.preventOfflinePvP} onChange={(v) => set('preventOfflinePvP', v)} /></Field>
-        <Field label="离线保护生效延迟" tip="PreventOfflinePvPInterval；部落最后一名玩家离线后等待的秒数">
-          <NumberField disabled={!config.preventOfflinePvP} value={config.preventOfflinePvPInterval} min={0} max={86400} step={60} onChange={(v) => set('preventOfflinePvPInterval', v)} addonAfter="秒" />
-        </Field>
-        <Field label="启用 PvE 建筑衰减" tip="反向写入 DisableStructureDecayPvE；开启本项会写入 DisableStructureDecayPvE=False"><Switch checked={config.pveStructureDecay} onChange={(v) => set('pveStructureDecay', v)} /></Field>
-        <Field label="启用 PvE 驯养生物衰减" tip="反向写入 DisableDinoDecayPvE；开启本项会写入 DisableDinoDecayPvE=False"><Switch checked={config.pveDinoDecay} onChange={(v) => set('pveDinoDecay', v)} /></Field>
-        <Field label="PvE 生物衰减周期" tip="PvEDinoDecayPeriodMultiplier；启用 PvE 驯养生物衰减时生效">
-          <NumberField disabled={!config.pveDinoDecay} value={config.pveDinoDecayPeriodMultiplier} min={0.01} max={100} step={0.1} onChange={(v) => set('pveDinoDecayPeriodMultiplier', v)} addonAfter="x" />
-        </Field>
-        <Field label="启用 PvP 驯养生物衰减" tip="PvPDinoDecay"><Switch checked={config.pvpDinoDecay} onChange={(v) => set('pvpDinoDecay', v)} /></Field>
+        {commonField('preventOfflinePvP')}
+        {commonField('preventOfflinePvPInterval', !config.preventOfflinePvP)}
+        {commonField('pveStructureDecay')}
+        {commonField('pveDinoDecay')}
+        {commonField('pveDinoDecayPeriodMultiplier', !config.pveDinoDecay)}
+        {commonField('pvpDinoDecay')}
       </SectionCard>
 
       <SectionCard title="准入与跨服传输" icon={<SafetyCertificateOutlined />} note="集群安全">
         {fields['准入与跨服传输']}
-        <Field label="仅白名单玩家"><Switch checked={config.whitelist} onChange={(v) => set('whitelist', v)} /></Field>
-        <Field label="启用 Exclusive Join"><Switch checked={config.exclusiveJoin} onChange={(v) => set('exclusiveJoin', v)} /></Field>
+        {commonField('whitelist')}
+        {commonField('exclusiveJoin')}
         <div className="transfer-grid">
           <Text type="secondary">下载限制（进入本服）</Text>
           <Checkbox checked={config.preventDownloadItems} onChange={(e) => set('preventDownloadItems', e.target.checked)}>禁止物品</Checkbox>
@@ -708,14 +689,14 @@ export default memo(function ConfigPanel({
           <Checkbox checked={config.preventUploadDinos} onChange={(e) => set('preventUploadDinos', e.target.checked)}>禁止恐龙</Checkbox>
           <Checkbox checked={config.preventUploadSurvivors} onChange={(e) => set('preventUploadSurvivors', e.target.checked)}>禁止角色</Checkbox>
         </div>
-        <Field label="禁止所有贡品下载"><Switch checked={config.noTributeDownloads} onChange={(v) => set('noTributeDownloads', v)} /></Field>
-        <Field label="生物重新上传冷却"><NumberField value={config.minimumDinoReuploadInterval} min={0} max={31536000} step={60} onChange={(v) => set('minimumDinoReuploadInterval', v)} addonAfter="秒" /></Field>
-        <Field label="角色上传过期"><NumberField value={config.tributeCharacterExpirationSeconds} min={0} max={31536000} step={3600} onChange={(v) => set('tributeCharacterExpirationSeconds', v)} addonAfter="秒" /></Field>
-        <Field label="生物上传过期"><NumberField value={config.tributeDinoExpirationSeconds} min={0} max={31536000} step={3600} onChange={(v) => set('tributeDinoExpirationSeconds', v)} addonAfter="秒" /></Field>
-        <Field label="物品上传过期"><NumberField value={config.tributeItemExpirationSeconds} min={0} max={31536000} step={3600} onChange={(v) => set('tributeItemExpirationSeconds', v)} addonAfter="秒" /></Field>
-        <Field label="贡品生物数量上限" tip="MaxTributeDinos；低于官方默认值 20 会被服务端回退，高于社区验证上限 273 可能损坏集群数据"><NumberField value={config.maxTributeDinos} min={20} max={273} onChange={(v) => set('maxTributeDinos', v)} /></Field>
-        <Field label="贡品物品数量上限" tip="MaxTributeItems；低于官方默认值 50 会被服务端回退，高于社区验证上限 154 可能损坏集群数据"><NumberField value={config.maxTributeItems} min={50} max={154} onChange={(v) => set('maxTributeItems', v)} /></Field>
-        <Field label="禁用非集群传输路径"><Switch checked={config.noTransferFromFiltering} onChange={(v) => set('noTransferFromFiltering', v)} /></Field>
+        {commonField('noTributeDownloads')}
+        {commonField('minimumDinoReuploadInterval')}
+        {commonField('tributeCharacterExpirationSeconds')}
+        {commonField('tributeDinoExpirationSeconds')}
+        {commonField('tributeItemExpirationSeconds')}
+        {commonField('maxTributeDinos')}
+        {commonField('maxTributeItems')}
+        {commonField('noTransferFromFiltering')}
         <Alert type="warning" showIcon title="跨服集群应统一 Cluster ID，并显式设置上传/下载规则。" />
       </SectionCard>
 
@@ -787,18 +768,18 @@ export default memo(function ConfigPanel({
   const renderPerformanceTab = () => (
     <>
       <SectionCard title="进程资源调度" icon={<ThunderboltOutlined />} note="管理器级设置">
-        <Field label="进程优先级"><Select value={config.processPriority} onChange={(v) => set('processPriority', v)} options={[{ label: '正常', value: 'normal' }, { label: '高于正常', value: 'aboveNormal' }, { label: '高', value: 'high' }]} /></Field>
+        {commonField('processPriority')}
         <Field label="CPU 核心亲和性" tip="自动或填写核心编号，例如 0-7"><Input value={config.cpuAffinity} onChange={(e) => set('cpuAffinity', e.target.value)} /></Field>
-        <Field label="内存告警阈值"><NumberField value={config.memoryWarningGb} min={4} max={256} onChange={(v) => set('memoryWarningGb', v)} addonAfter="GB" /></Field>
-        <Field label="使用全部可用核心"><Switch checked={config.useAllCores} onChange={(v) => set('useAllCores', v)} /></Field>
-        <Field label="禁用 BattlEye"><Switch checked={config.noBattlEye} onChange={(v) => set('noBattlEye', v)} /></Field>
+        {commonField('memoryWarningGb')}
+        {commonField('useAllCores')}
+        {commonField('noBattlEye')}
         <Alert type="info" showIcon title="资源阈值由管理器监控，不会写入 ARK 的 INI 文件。" />
       </SectionCard>
 
       <SectionCard title="网络与 RCON 调优" icon={<CloudSyncOutlined />} note="谨慎修改">
-        <Field label="网络 Tick Rate" tip="NetServerMaxTickRate；过高会增加 CPU 与带宽占用"><NumberField value={config.networkTickRate} min={10} max={120} step={5} onChange={(v) => set('networkTickRate', v)} addonAfter="Hz" /></Field>
-        <Field label="客户端速率上限" tip="MaxClientRate"><NumberField value={config.maxClientRate} min={15000} max={1000000} step={5000} onChange={(v) => set('maxClientRate', v)} addonAfter="B/s" /></Field>
-        <Field label="RCON 输出缓冲"><NumberField value={config.rconBufferSize} min={1000} max={64000} step={1000} onChange={(v) => set('rconBufferSize', v)} addonAfter="行" /></Field>
+        {commonField('networkTickRate')}
+        {commonField('maxClientRate')}
+        {commonField('rconBufferSize')}
         <div className="resource-meter">
           <div><span>CPU 预算</span><span>62%</span></div><Progress percent={62} showInfo={false} strokeColor="#00b8ff" railColor="#10273a" />
           <div><span>内存预算</span><span>13.6 / {config.memoryWarningGb} GB</span></div><Progress percent={Math.round(13.6 / config.memoryWarningGb * 100)} showInfo={false} strokeColor="#18cf7a" railColor="#10273a" />
@@ -813,37 +794,29 @@ export default memo(function ConfigPanel({
           <Switch aria-label="跨服传送时备份人物" disabled={!useStore} checked={useStore && hasLaunchFlag(customArgTokens, transferBackupFlag)} onChange={v => setStorageFlag(transferBackupFlag, v)} />
         </Field>
         <Field label="保存间隔"><NumberField value={config.saveInterval} min={5} max={120} onChange={(v) => set('saveInterval', v)} addonAfter="分钟" /></Field>
-        <Field label="压缩历史备份"><Switch checked={config.compressBackups} onChange={(v) => set('compressBackups', v)} /></Field>
-        <Field label="重启前生成快照"><Switch checked={config.snapshotBeforeRestart} onChange={(v) => set('snapshotBeforeRestart', v)} /></Field>
-        <Field label="禁用冬眠系统" tip="-preventhibernation 会显著增加内存占用"><Switch checked={config.preventHibernation} onChange={(v) => set('preventHibernation', v)} /></Field>
-        <Field label="冻结区保留控制器" tip="-StasisKeepControllers，可能增加 CPU 与内存占用"><Switch checked={config.stasisKeepControllers} onChange={(v) => set('stasisKeepControllers', v)} /></Field>
+        {commonField('compressBackups')}
+        {commonField('snapshotBeforeRestart')}
+        {commonField('preventHibernation')}
+        {commonField('stasisKeepControllers')}
       </SectionCard>
 
       <SectionCard title="平台、事件与动态配置" icon={<SettingOutlined />} note="ASA 启动参数">
-        <Field label="连接平台"><Select value={config.serverPlatform} onChange={(v) => set('serverPlatform', v)} options={[{ label: '全部平台', value: 'ALL' }, { label: 'Steam / PC', value: 'PC' }, { label: 'PlayStation 5', value: 'PS5' }, { label: 'Xbox Series', value: 'XSX' }, { label: 'Windows Store', value: 'WINGDK' }]} /></Field>
-        <Field label="激活活动" tip="对应 ASA 启动参数 -ActiveEvent=<eventname>；留空不追加参数，None 会显式禁用默认活动引用。ARK Wiki 标注目前仅 WinterWonderland 仍完整可用，已废弃活动不可新选。">
-          <Select
-            value={config.activeEvent}
-            onChange={(value) => set('activeEvent', value)}
-            options={activeEventOptions}
-            showSearch
-            optionFilterProp="label"
-          />
-        </Field>
-        <Field label="内存强制重启阈值"><NumberField value={config.gbUsageToForceRestart} min={0} max={512} onChange={(v) => set('gbUsageToForceRestart', v)} addonAfter="GB" /></Field>
-        <Field label="启用结构停滞网格"><Switch checked={config.useStructureStasisGrid} onChange={(v) => set('useStructureStasisGrid', v)} /></Field>
-        <Field label="持续更新骨骼网格"><Switch checked={config.alwaysTickDedicatedSkeletalMeshes} onChange={(v) => set('alwaysTickDedicatedSkeletalMeshes', v)} /></Field>
-        <Field label="启用动态配置"><Switch checked={config.useDynamicConfig} onChange={(v) => set('useDynamicConfig', v)} /></Field>
+        {commonField('serverPlatform')}
+        {commonField('activeEvent')}
+        {commonField('gbUsageToForceRestart')}
+        {commonField('useStructureStasisGrid')}
+        {commonField('alwaysTickDedicatedSkeletalMeshes')}
+        {commonField('useDynamicConfig')}
         {config.useDynamicConfig && <Field label="动态配置 URL" wide><Input value={config.customDynamicConfigUrl} onChange={(e) => set('customDynamicConfigUrl', e.target.value)} placeholder="https://example.com/dynamicconfig.ini" /></Field>}
       </SectionCard>
 
       <SectionCard title="服务端启动行为" icon={<ThunderboltOutlined />} note="ASA 启动参数">
-        <Field label="禁用全部生物" tip="-NoDinos；危险：启用后世界不会生成任何恐龙"><Switch checked={config.noDinos} onChange={(v) => set('noDinos', v)} /></Field>
-        <Field label="禁用野生幼崽" tip="-NoWildBabies"><Switch checked={config.noWildBabies} onChange={(v) => set('noWildBabies', v)} /></Field>
-        <Field label="禁用自定义装饰" tip="-DisableCustomCosmetics"><Switch checked={config.disableCustomCosmetics} onChange={(v) => set('disableCustomCosmetics', v)} /></Field>
-        <Field label="解除停滞时检查生物阻挡" tip="-UnstasisDinoObstructionCheck"><Switch checked={config.unstasisDinoObstructionCheck} onChange={(v) => set('unstasisDinoObstructionCheck', v)} /></Field>
-        <Field label="启用服务端网速检查" tip="-UseServerNetSpeedCheck"><Switch checked={config.useServerNetSpeedCheck} onChange={(v) => set('useServerNetSpeedCheck', v)} /></Field>
-        <Field label="禁用服务端声音" tip="-nosound"><Switch checked={config.noSound} onChange={(v) => set('noSound', v)} /></Field>
+        {commonField('noDinos')}
+        {commonField('noWildBabies')}
+        {commonField('disableCustomCosmetics')}
+        {commonField('unstasisDinoObstructionCheck')}
+        {commonField('useServerNetSpeedCheck')}
+        {commonField('noSound')}
       </SectionCard>
 
       <SectionCard title="启动参数预览" icon={<CodeOutlined />} note="实时生成">
@@ -922,15 +895,15 @@ export default memo(function ConfigPanel({
     <>
       <SectionCard title="服务端日志参数" icon={<FileSearchOutlined />} note="启动参数">
         {fields['服务端日志参数']}
-        <Field label="启用 Server Game Log"><Switch checked={config.serverGameLog} onChange={(v) => set('serverGameLog', v)} /></Field>
-        <Field label="输出部落日志到 RCON"><Switch checked={config.serverGameLogIncludeTribe} onChange={(v) => set('serverGameLogIncludeTribe', v)} /></Field>
-        <Field label="管理员命令审计"><Switch checked={config.adminLogging} onChange={(v) => set('adminLogging', v)} /></Field>
-        <Field label="聊天记录"><Switch checked={config.chatLogging} onChange={(v) => set('chatLogging', v)} /></Field>
+        {commonField('serverGameLog')}
+        {commonField('serverGameLogIncludeTribe')}
+        {commonField('adminLogging')}
+        {commonField('chatLogging')}
       </SectionCard>
       <SectionCard title="轮转与保留" icon={<HistoryOutlined />} note="管理器级设置">
-        <Field label="日志详细级别"><Select value={config.logLevel} onChange={(v) => set('logLevel', v)} options={[{ label: '普通', value: 'normal' }, { label: '详细', value: 'verbose' }, { label: '调试', value: 'debug' }]} /></Field>
-        <Field label="单文件轮转大小"><NumberField value={config.rotateSizeMb} min={10} max={2048} step={10} onChange={(v) => set('rotateSizeMb', v)} addonAfter="MB" /></Field>
-        <Field label="日志保留天数"><NumberField value={config.logRetentionDays} min={1} max={365} onChange={(v) => set('logRetentionDays', v)} addonAfter="天" /></Field>
+        {commonField('logLevel')}
+        {commonField('rotateSizeMb')}
+        {commonField('logRetentionDays')}
         <Field label="日志目录" wide><Input value={config.logPath} onChange={(e) => set('logPath', e.target.value)} suffix={<FolderOpenOutlined />} /></Field>
       </SectionCard>
     </>

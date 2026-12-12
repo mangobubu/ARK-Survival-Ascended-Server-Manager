@@ -227,7 +227,11 @@ pub(super) struct Download {
     pub(super) version: String,
 }
 
-fn download_details(page: &Url, html: &str) -> Result<(Url, String), String> {
+fn download_details(
+    page: &Url,
+    html: &str,
+    catalog_version: &str,
+) -> Result<(Url, String), String> {
     let doc = Document::from(html);
     if doc
         .select(".p-title-value .label")
@@ -244,12 +248,14 @@ fn download_details(page: &Url, html: &str) -> Result<(Url, String), String> {
     if url.origin() != page.origin() || url.path() != format!("{}download", page.path()) {
         return Err("插件由外部站点分发，请从资源官网获取 ZIP 后导入".into());
     }
-    let version = doc
-        .select(".p-title-value .u-muted")
-        .text()
-        .trim()
-        .to_owned();
-    Ok((url, version))
+    // 部分资源详情页没有版本标签。只对官网直连下载使用同一资源的目录版本，
+    // 避免回退到 PluginInfo.json 中缺少补丁号的数字版本。
+    let title_version = doc.select(".p-title-value .u-muted").first().text();
+    let version = match title_version.trim() {
+        "" => catalog_version.trim(),
+        version => version,
+    };
+    Ok((url, version.to_owned()))
 }
 
 pub(super) async fn download(resource: &Resource) -> Result<Download, String> {
@@ -258,7 +264,11 @@ pub(super) async fn download(resource: &Resource) -> Result<Download, String> {
     }
     let client = client()?;
     let page = Url::parse(&resource.url).map_err(|e| e.to_string())?;
-    let (link, version) = download_details(&page, &read_page(&client, page.clone()).await?)?;
+    let (link, version) = download_details(
+        &page,
+        &read_page(&client, page.clone()).await?,
+        &resource.latest_version,
+    )?;
     let mut response = client
         .get(link)
         .send()
@@ -300,6 +310,18 @@ pub(super) async fn download(resource: &Resource) -> Result<Download, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 官网下载缺少详情版本时沿用目录补丁号并优先采用明确的详情版本() {
+        let page = Url::parse("https://ark-server-api.com/resources/demo.88/").unwrap();
+        let link = r#"<div class="p-title-pageAction"><a class="button--icon--download" href="/resources/demo.88/download?version=42">下载</a></div>"#;
+        assert_eq!(download_details(&page, link, "1.1.3").unwrap().1, "1.1.3");
+        let html = format!(
+            r#"<h1 class="p-title-value">Demo <span class="u-muted">1.1.4</span></h1>{link}"#
+        );
+        assert_eq!(download_details(&page, &html, "1.1.3").unwrap().1, "1.1.4");
+        assert!(download_details(&page, "", "1.1.3").is_err());
+    }
 
     #[test]
     fn reads_plugin_rows_prices_versions_and_next_page_without_sidebars_or_other_software() {

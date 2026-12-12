@@ -338,7 +338,7 @@ export default memo(function InstanceTable({
           onSelectedRowsChange={onSelectedRowsChange} />
       </ProgressById.Provider>
       {pluginInstance && <Suspense fallback={null}>
-        <ApiPluginManager key={pluginInstance.id} instance={pluginInstance} onClose={() => setPluginInstanceId(null)} />
+        <ApiPluginManager key={pluginInstance.id} instances={[pluginInstance]} onClose={() => setPluginInstanceId(null)} />
       </Suspense>}
       {duplicateSource && <Suspense fallback={null}>
         <DuplicateInstanceDialog key={duplicateSource.id} source={duplicateSource} onClose={() => setDuplicateSourceId(null)} />

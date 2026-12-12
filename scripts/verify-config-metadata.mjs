@@ -91,7 +91,7 @@ function getStaticSetCallKeys(sourceFile) {
   const dynamicCalls = []
 
   function visit(node) {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'set') {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && ['set', 'commonField'].includes(node.expression.text)) {
       const keyArgument = node.arguments[0]
       if (keyArgument && (ts.isStringLiteral(keyArgument) || ts.isNoSubstitutionTemplateLiteral(keyArgument))) {
         keys.add(keyArgument.text)
@@ -106,7 +106,7 @@ function getStaticSetCallKeys(sourceFile) {
   visit(sourceFile)
   if (dynamicCalls.length > 0) {
     throw new Error(
-      `ConfigPanel 中的 set 调用必须使用字符串字面量配置键，无法静态校验的位置：${dynamicCalls.join(', ')}`,
+      `ConfigPanel 中的 set 和 commonField 调用必须使用字符串字面量配置键，无法静态校验的位置：${dynamicCalls.join(', ')}`,
     )
   }
   return keys

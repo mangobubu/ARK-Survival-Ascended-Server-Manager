@@ -118,6 +118,18 @@ pub(crate) fn metadata_defaults() -> impl Iterator<Item = &'static AsaConfigDefa
     FIELDS.iter().map(|field| &field.metadata)
 }
 
+pub(crate) fn valid_batch_override(key: &str, value: &Value) -> bool {
+    FIELDS.iter().any(|field| {
+        field.metadata.key == key
+            && field.spec.maps.is_empty()
+            && matches!(
+                field.spec.section,
+                Section::ShooterGameMode | Section::ServerSettings | Section::MessageOfTheDay
+            )
+            && field.valid_value(value)
+    })
+}
+
 impl Field {
     fn valid_number(&self, n: f64) -> bool {
         n.is_finite()

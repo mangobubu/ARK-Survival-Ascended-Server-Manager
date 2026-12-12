@@ -61,6 +61,14 @@ pub(crate) async fn handle_web_invoke(
         )?),
         "get_instance_mods" => config::get_instance_mods(&runtime, &args),
         "save_instance_config" => config::save_instance_config(&app, &runtime, &args),
+        "batch_save_instance_config" => {
+            support::to_json(crate::instance_config_commands::batch::save_for_runtime(
+                &app,
+                &runtime,
+                support::required_arg(&args, "instanceIds")?,
+                support::required_arg(&args, "patch")?,
+            )?)
+        }
         "apply_instance_config" => config::apply_instance_config(app, runtime, &args).await,
         "update_instance_mods" => config::update_instance_mods(&app, &runtime, &args),
         "check_mod_updates" => config::check_mod_updates(&args),
@@ -104,6 +112,17 @@ pub(crate) async fn handle_web_invoke(
                 &support::required_arg::<String>(&args, "instanceId")?,
                 support::required_arg(&args, "action")?,
                 false,
+            )
+            .await?,
+        ),
+        "batch_manage_api_plugin" => support::to_json(
+            crate::asa_server_api::plugins::manage_batch(
+                &app,
+                &runtime,
+                support::required_arg(&args, "targets")?,
+                support::required_arg(&args, "action")?,
+                false,
+                true,
             )
             .await?,
         ),

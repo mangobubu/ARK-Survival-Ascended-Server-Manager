@@ -22,6 +22,33 @@ export interface ApiPluginRow {
   resource?: ApiPluginResource
 }
 
+export interface PluginGroup extends ApiPluginRow {
+  locals: Map<string, InstalledApiPlugin>
+}
+
+export function groupPlugins(resources: ApiPluginResource[], inventories: Map<string, { plugins: InstalledApiPlugin[] }>) {
+  const groups = new Map<string, PluginGroup>()
+  for (const [id, { plugins }] of inventories) {
+    // 先在单台实例内匹配资源，再合并显示。不同版本的同一资源可能有不同目录名。
+    for (const row of pluginRows(resources, plugins)) {
+      const key = row.key.toLowerCase()
+      let group = groups.get(key)
+      if (!group) {
+        group = { ...row, locals: new Map() }
+        groups.set(key, group)
+      }
+      if (row.local) {
+        group.local ??= row.local
+        group.locals.set(id, row.local)
+      }
+    }
+  }
+  if (!inventories.size) return resources.map<PluginGroup>(resource => ({
+    key: `resource-${resource.id}`, resource, locals: new Map(),
+  }))
+  return [...groups.values()].sort((a, b) => Number(Boolean(b.local)) - Number(Boolean(a.local)))
+}
+
 export type PluginImportSource = { desktopPath: string } | { zipBase64: string }
 export type ApiPluginAction =
   | { kind: 'download'; resourceId: number; folder?: string }

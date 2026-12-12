@@ -143,6 +143,16 @@ const WEB_COMMAND_POLICIES: &[WebCommandPolicy] = &[
     ),
     policy("save_instance_config", "保存实例配置", WebCommandRisk::High),
     policy(
+        "batch_save_instance_config",
+        "批量修改实例参数",
+        WebCommandRisk::High,
+    ),
+    policy(
+        "batch_manage_api_plugin",
+        "批量管理 ASA API 插件",
+        WebCommandRisk::High,
+    ),
+    policy(
         "update_instance_mods",
         "更新实例 MOD 列表",
         WebCommandRisk::High,

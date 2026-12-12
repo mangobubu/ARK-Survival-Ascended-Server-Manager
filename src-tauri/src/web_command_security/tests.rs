@@ -14,6 +14,8 @@ fn 影响实例状态和审计状态的命令归类为高风险() {
         "install_steamcmd",
         "duplicate_instance",
         "save_instance_config",
+        "batch_save_instance_config",
+        "batch_manage_api_plugin",
         "update_instance_mods",
         "install_or_update_instance",
         "enqueue_instance_updates",

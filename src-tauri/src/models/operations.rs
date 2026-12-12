@@ -2,6 +2,32 @@ use super::{ModItem, ServerInstance};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BatchOutcome {
+    pub instance_id: String,
+    pub ok: bool,
+    pub message: String,
+}
+
+impl BatchOutcome {
+    pub(crate) fn new(instance_id: String, result: Result<String, String>) -> Self {
+        Self {
+            instance_id,
+            ok: result.is_ok(),
+            message: result.unwrap_or_else(|error| error),
+        }
+    }
+}
+
+pub(crate) fn validate_batch_ids<'a>(mut ids: impl Iterator<Item = &'a str>) -> Result<(), String> {
+    let mut seen = std::collections::HashSet::new();
+    if ids.any(|id| id.trim().is_empty() || !seen.insert(id)) || seen.is_empty() {
+        return Err("请选择实例，实例 ID 不可为空或重复".into());
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobProgress {

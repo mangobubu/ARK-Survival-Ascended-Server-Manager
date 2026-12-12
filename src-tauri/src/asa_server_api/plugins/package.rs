@@ -196,7 +196,27 @@ fn preserve_local(
     Ok(())
 }
 
-pub(super) fn install<R: Read + Seek>(
+trait ZipReader: Read + Seek {}
+impl<T: Read + Seek> ZipReader for T {}
+
+pub(super) struct Package {
+    zip: ZipArchive<Box<dyn ZipReader>>,
+    files: Vec<Entry>,
+    dll: PathBuf,
+}
+
+// 批量分发只打开一个文件句柄、校验一次目录。各实例仍在自己的卷上暂存与提交。
+pub(super) fn prepare(reader: impl Read + Seek + 'static) -> Result<Package, String> {
+    let reader: Box<dyn ZipReader> = Box::new(reader);
+    let mut zip = ZipArchive::new(reader)
+        .map_err(|_| "无法读取 ZIP。请在资源官网获取单个 ASA 插件的 ZIP 安装包。")?;
+    let files = entries(&mut zip)?;
+    let dll = main_dll(&files)?.to_owned();
+    Ok(Package { zip, files, dll })
+}
+
+#[cfg(test)]
+pub(super) fn install<R: Read + Seek + 'static>(
     reader: R,
     plugins: &Path,
     expected: Option<&str>,
@@ -204,17 +224,41 @@ pub(super) fn install<R: Read + Seek>(
     published_version: Option<&str>,
     cancel: &AtomicBool,
 ) -> Result<String, String> {
+    install_prepared(
+        &mut prepare(reader)?,
+        plugins,
+        expected,
+        resource_id,
+        published_version,
+        false,
+        cancel,
+    )
+}
+
+pub(super) fn install_prepared(
+    package: &mut Package,
+    plugins: &Path,
+    expected: Option<&str>,
+    resource_id: Option<u64>,
+    published_version: Option<&str>,
+    update_matching: bool,
+    cancel: &AtomicBool,
+) -> Result<String, String> {
     check_cancel(cancel)?;
-    let mut zip = ZipArchive::new(reader)
-        .map_err(|_| "无法读取 ZIP。请在资源官网获取单个 ASA 插件的 ZIP 安装包。")?;
-    let files = entries(&mut zip)?;
-    let dll = main_dll(&files)?;
+    let Package { zip, files, dll } = package;
+    let dll = dll.as_path();
     let prefix = dll.parent().unwrap();
     let name = dll
         .file_stem()
         .and_then(|n| n.to_str())
         .ok_or("插件 DLL 名称无效")?;
     let target = installed::folder_path(plugins, name)?;
+    // 仅直接批量导入允许自动更新同名插件。existing 仍会核对同名 DLL 和路径。
+    let expected = if update_matching && expected.is_none() && target.is_dir() {
+        Some(name)
+    } else {
+        expected
+    };
     let renamed_from = expected.filter(|old| !old.eq_ignore_ascii_case(name));
     if let Some(old) = renamed_from
         && !same_asa_plugin_name(old, name)

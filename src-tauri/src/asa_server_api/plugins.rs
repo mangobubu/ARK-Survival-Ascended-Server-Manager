@@ -7,12 +7,17 @@ mod tests;
 use super::{
     ApiInstallation, CORE, DEPLOY_LOCK, archive::checked_path, blocking, installed_server_dir,
 };
-use crate::{app_state::AppRuntime, command_events::emit_instance_log};
+use crate::{
+    app_state::AppRuntime,
+    command_events::emit_instance_log,
+    models::{BatchOutcome, validate_batch_ids},
+};
 use base64ct::{Base64, Encoding};
 use serde::{Deserialize, Serialize};
 use std::{
     io::Cursor,
     path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
 };
 use tauri::{AppHandle, State};
 
@@ -30,23 +35,32 @@ pub(crate) struct Inventory {
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-pub(crate) enum Action {
+pub(crate) enum Operation {
     Download {
         resource_id: u64,
-        folder: Option<String>,
     },
     Import {
         resource_id: Option<u64>,
-        folder: Option<String>,
         source: ImportSource,
     },
-    Uninstall {
-        folder: String,
-    },
+    Uninstall {},
     Associate {
         resource_id: u64,
-        folder: String,
     },
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Action {
+    folder: Option<String>,
+    #[serde(flatten)]
+    operation: Operation,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Target {
+    instance_id: String,
+    folder: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -81,17 +95,96 @@ pub(crate) async fn inventory(runtime: &AppRuntime, id: &str) -> Result<Inventor
     .await
 }
 
-pub(crate) async fn manage(
-    app: &AppHandle,
+impl ImportSource {
+    fn prepare(self) -> Result<package::Package, String> {
+        match self {
+            Self::DesktopPath(path) => {
+                if !path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+                {
+                    return Err("请选择 ZIP 安装包".into());
+                }
+                package::prepare(package::open_package(&path)?)
+            }
+            Self::ZipBase64(data) => {
+                const MAX_UPLOAD: usize = 11 * 1024 * 1024;
+                if data.len() > MAX_UPLOAD.div_ceil(3) * 4 {
+                    return Err("Web 导入支持最大 11 MiB 的 ZIP，更大的包可在桌面端导入".into());
+                }
+                let bytes = Base64::decode_vec(&data).map_err(|_| "插件 ZIP 上传数据无效")?;
+                if bytes.len() > MAX_UPLOAD {
+                    return Err("插件 ZIP 超过 Web 上传限制".into());
+                }
+                package::prepare(Cursor::new(bytes))
+            }
+        }
+    }
+}
+
+enum Prepared {
+    Install {
+        package: package::Package,
+        resource_id: Option<u64>,
+        version: Option<String>,
+        update_matching: bool,
+    },
+    Uninstall,
+    Associate(u64),
+}
+
+impl Prepared {
+    fn apply(
+        &mut self,
+        root: &Path,
+        folder: Option<&str>,
+        cancel: &AtomicBool,
+    ) -> Result<String, String> {
+        package::check_cancel(cancel)?;
+        match self {
+            Self::Install {
+                package,
+                resource_id,
+                version,
+                update_matching,
+            } => package::install_prepared(
+                package,
+                root,
+                folder,
+                *resource_id,
+                version.as_deref(),
+                *update_matching,
+                cancel,
+            ),
+            Self::Uninstall => package::uninstall(root, folder.ok_or("请选择已安装的插件")?),
+            Self::Associate(id) => {
+                let folder = folder.ok_or("请选择已安装的插件")?;
+                let dir = installed::existing(root, folder)?;
+                installed::check_association(root, *id, folder)?;
+                let mut record: installed::Record =
+                    installed::read_json(&dir, installed::RECORD)?.unwrap_or_default();
+                if record.resource_id != Some(*id) {
+                    record.release = None;
+                }
+                record.resource_id = Some(*id);
+                installed::write_record(&dir, &record)?;
+                Ok(format!("已关联 {folder} 的官网资源"))
+            }
+        }
+    }
+}
+
+pub(crate) async fn distribute(
     runtime: &AppRuntime,
-    id: &str,
-    action: Action,
+    targets: Vec<Target>,
+    action: Operation,
     desktop: bool,
-) -> Result<String, String> {
+    batch: bool,
+) -> Result<Vec<BatchOutcome>, String> {
     if !desktop
         && matches!(
             action,
-            Action::Import {
+            Operation::Import {
                 source: ImportSource::DesktopPath(_),
                 ..
             }
@@ -99,19 +192,34 @@ pub(crate) async fn manage(
     {
         return Err("Web 端请上传所选 ZIP 文件".into());
     }
-    let (instance, operation) = runtime.begin_instance_update(id)?;
-    let (root, ready) = location(Path::new(&instance.install_path))?;
-    if !ready {
-        return Err("请先在实例的更多菜单中完成 ASA Server API 部署".into());
+    validate_batch_ids(targets.iter().map(|target| target.instance_id.as_str()))?;
+    let mut outcomes = Vec::new();
+    let mut jobs = Vec::new();
+    for target in targets {
+        let begin = || {
+            let (instance, guard) = runtime.begin_instance_update(&target.instance_id)?;
+            let (root, ready) = location(Path::new(&instance.install_path))?;
+            if !ready {
+                return Err("请先在实例的更多菜单中完成 ASA Server API 部署".to_owned());
+            }
+            Ok((instance.install_path, root, guard))
+        };
+        match begin() {
+            Ok(job) => jobs.push((target, job)),
+            Err(error) => outcomes.push(BatchOutcome::new(target.instance_id, Err(error))),
+        }
     }
-    let cancel = operation.cancel_token();
-    // 下载前验证资源站分类和授权。写入阶段与 API 框架部署共用同一把锁。
+    if jobs.is_empty() {
+        return Ok(outcomes);
+    }
+
+    // 官网校验和下载只做一次，文件操作与框架部署串行执行。
     let downloaded = match &action {
-        Action::Download { resource_id, .. } => {
+        Operation::Download { resource_id } => {
             Some(catalog::download(&catalog::find(*resource_id).await?).await?)
         }
-        Action::Associate { resource_id, .. }
-        | Action::Import {
+        Operation::Associate { resource_id }
+        | Operation::Import {
             resource_id: Some(resource_id),
             ..
         } => {
@@ -121,92 +229,92 @@ pub(crate) async fn manage(
         _ => None,
     };
     let guard = DEPLOY_LOCK.lock().await;
-    let result = blocking(move || {
-        let (_guard, _operation) = (guard, operation);
-        package::check_cancel(&cancel)?;
-        // 等待网络和部署锁期间，实例路径可能已被外部工具修改。
-        let (current, ready) = location(Path::new(&instance.install_path))?;
-        if current != root || !ready {
-            return Err("实例的 API 目录已变化，请刷新后重试".into());
-        }
-        match action {
-            Action::Download {
-                resource_id,
-                folder,
-            } => {
-                let package = downloaded.ok_or("未取得插件 ZIP")?;
-                package::install(
-                    package::open_package(package.zip.path())?,
-                    &root,
-                    folder.as_deref(),
-                    Some(resource_id),
-                    Some(&package.version),
-                    &cancel,
-                )
+    blocking(move || {
+        let _guard = guard;
+        let mut prepared = match action {
+            Operation::Download { resource_id } => {
+                let download = downloaded.ok_or("未取得插件 ZIP")?;
+                Prepared::Install {
+                    package: package::prepare(package::open_package(download.zip.path())?)?,
+                    resource_id: Some(resource_id),
+                    version: Some(download.version),
+                    update_matching: false,
+                }
             }
-            Action::Import {
+            Operation::Import {
                 resource_id,
-                folder,
                 source,
-            } => match source {
-                ImportSource::DesktopPath(path) => {
-                    if !path
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
-                    {
-                        return Err("请选择 ZIP 安装包".into());
-                    }
-                    package::install(
-                        package::open_package(&path)?,
-                        &root,
-                        folder.as_deref(),
-                        resource_id,
-                        None,
-                        &cancel,
-                    )
-                }
-                ImportSource::ZipBase64(data) => {
-                    const MAX_UPLOAD: usize = 11 * 1024 * 1024;
-                    if data.len() > MAX_UPLOAD.div_ceil(3) * 4 {
-                        return Err("Web 导入支持最大 11 MiB 的 ZIP，更大的包可在桌面端导入".into());
-                    }
-                    let bytes = Base64::decode_vec(&data).map_err(|_| "插件 ZIP 上传数据无效")?;
-                    if bytes.len() > MAX_UPLOAD {
-                        return Err("插件 ZIP 超过 Web 上传限制".into());
-                    }
-                    package::install(
-                        Cursor::new(bytes),
-                        &root,
-                        folder.as_deref(),
-                        resource_id,
-                        None,
-                        &cancel,
-                    )
-                }
-            },
-            Action::Uninstall { folder } => package::uninstall(&root, &folder),
-            Action::Associate {
+            } => Prepared::Install {
+                package: source.prepare()?,
                 resource_id,
-                folder,
-            } => {
-                let dir = installed::existing(&root, &folder)?;
-                installed::check_association(&root, resource_id, &folder)?;
-                let mut record: installed::Record =
-                    installed::read_json(&dir, installed::RECORD)?.unwrap_or_default();
-                if record.resource_id != Some(resource_id) {
-                    record.release = None;
+                version: None,
+                update_matching: batch && resource_id.is_none(),
+            },
+            Operation::Uninstall {} => Prepared::Uninstall,
+            Operation::Associate { resource_id } => Prepared::Associate(resource_id),
+        };
+        for (target, (install_path, root, operation)) in jobs {
+            let result = location(Path::new(&install_path)).and_then(|(current, ready)| {
+                if current != root || !ready {
+                    return Err("实例的 API 目录已变化，请刷新后重试".into());
                 }
-                record.resource_id = Some(resource_id);
-                installed::write_record(&dir, &record)?;
-                Ok(format!("已关联 {folder} 的官网资源"))
-            }
+                prepared.apply(&root, target.folder.as_deref(), &operation.cancel_token())
+            });
+            outcomes.push(BatchOutcome::new(target.instance_id, result));
         }
+        Ok(outcomes)
     })
-    .await;
-    if let Ok(ref message) = result {
-        let _ = emit_instance_log(app, runtime, &instance.name, "info", message);
+    .await
+}
+
+pub(crate) async fn manage_batch(
+    app: &AppHandle,
+    runtime: &AppRuntime,
+    targets: Vec<Target>,
+    action: Operation,
+    desktop: bool,
+    batch: bool,
+) -> Result<Vec<BatchOutcome>, String> {
+    let outcomes = distribute(runtime, targets, action, desktop, batch).await?;
+    for outcome in &outcomes {
+        if outcome.ok
+            && let Ok(instance) = runtime.get_instance(&outcome.instance_id)
+        {
+            let _ = emit_instance_log(app, runtime, &instance.name, "info", &outcome.message);
+        }
     }
-    result
+    Ok(outcomes)
+}
+
+pub(crate) async fn manage(
+    app: &AppHandle,
+    runtime: &AppRuntime,
+    id: &str,
+    action: Action,
+    desktop: bool,
+) -> Result<String, String> {
+    let target = Target {
+        instance_id: id.to_owned(),
+        folder: action.folder,
+    };
+    let result = manage_batch(app, runtime, vec![target], action.operation, desktop, false)
+        .await?
+        .remove(0);
+    if result.ok {
+        Ok(result.message)
+    } else {
+        Err(result.message)
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn batch_manage_api_plugin(
+    app: AppHandle,
+    runtime: State<'_, AppRuntime>,
+    targets: Vec<Target>,
+    action: Operation,
+) -> Result<Vec<BatchOutcome>, String> {
+    manage_batch(&app, runtime.inner(), targets, action, true, true).await
 }
 
 #[tauri::command]
