@@ -89,7 +89,12 @@ export default memo(function InstanceTable({
       dataIndex: 'name',
       width: 112,
       sorter: (a, b) => nameCollator.compare(a.name, b.name),
-      render: (name: string, item) => <div className="instance-name"><span className="instance-node"><span /><span /><span /></span><strong>{name}</strong>{item.id === selectedId && <span className="selected-dot" />}</div>,
+      render: (name: string) => (
+        <div className="instance-name">
+          <span className="instance-status-ring" aria-hidden="true" />
+          <strong>{name}</strong>
+        </div>
+      ),
     },
     {
       title: '地图', dataIndex: 'map', width: 118,
@@ -188,7 +193,6 @@ export default memo(function InstanceTable({
     onSelectInstance,
     onStartInstance,
     onStopInstance,
-    selectedId,
   ])
 
   const activeProgressIds = useMemo(
@@ -222,6 +226,7 @@ export default memo(function InstanceTable({
         pagination={false}
         size="small"
         tableLayout="fixed"
+        rowHoverable={false}
         sticky
         expandable={{
           expandedRowKeys: activeProgressIds,
@@ -237,9 +242,9 @@ export default memo(function InstanceTable({
         }}
         onRow={(item) => ({
           'data-status': item.status,
+          'aria-current': item.id === selectedId ? 'true' : undefined,
           onClick: () => onSelectInstance(item.id),
         })}
-        rowClassName={(item) => item.id === selectedId ? 'selected-instance-row' : ''}
       />
       {pluginInstance && <Suspense fallback={null}>
         <ApiPluginManager key={pluginInstance.id} instance={pluginInstance} onClose={() => setPluginInstanceId(null)} />
