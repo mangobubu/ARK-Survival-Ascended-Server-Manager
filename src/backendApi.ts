@@ -4,6 +4,7 @@ import { resolveMapSelection } from './data'
 import type { ApiPluginAction, ApiPluginResource, InstalledApiPlugin } from './apiPlugins'
 import type {
   AddInstancePayload,
+  BatchModChange,
   ProfileDecision,
   ProfileImportFile,
   ProfileOutcome,
@@ -252,6 +253,9 @@ export const listHostNetworkInterfaces = () =>
 export const getInstanceEditor = (instanceId: string) =>
   invokeCommand<InstanceEditorData>('get_instance_editor', { instanceId })
 
+export const getInstanceMods = (instanceId: string) =>
+  invokeCommand<ModItem[]>('get_instance_mods', { instanceId })
+
 export interface BatchOutcome {
   instanceId: string
   ok: boolean
@@ -259,7 +263,7 @@ export interface BatchOutcome {
   skipped?: boolean
 }
 
-export const batchSaveInstanceConfig = (instanceIds: string[], patch: Partial<ServerConfig>) =>
+export const batchSaveInstanceConfig = (instanceIds: string[], patch: Partial<ServerConfig> & { modChanges?: BatchModChange[] }) =>
   invokeCommand<BatchOutcome[]>('batch_save_instance_config', { instanceIds, patch })
 
 type SavedInstance = ServerInstance & { editor?: InstanceEditorData | null }

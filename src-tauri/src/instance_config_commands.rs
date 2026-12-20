@@ -68,7 +68,15 @@ pub(crate) fn get_instance_mods_for_runtime(
     runtime: &AppRuntime,
     instance_id: &str,
 ) -> Result<Vec<ModItem>, String> {
-    runtime.get_mods(instance_id)
+    // 编辑器与批量列表都以已保存的待重启草稿为准。运行中的进程仍读取原列表。
+    let data = runtime.read_state()?;
+    if let Some(draft) = data.pending_configs.get(instance_id) {
+        return Ok(draft.mods.clone());
+    }
+    Ok(data
+        .mods
+        .get(instance_id)
+        .map_or_else(Vec::new, |mods| mods.as_ref().clone()))
 }
 
 pub(crate) fn write_instance_config(

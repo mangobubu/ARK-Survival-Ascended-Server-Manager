@@ -261,6 +261,13 @@ export interface ModItem {
   updateAvailable?: boolean
 }
 
+export type ModInfo = Pick<ModItem, 'id' | 'name' | 'version' | 'size'>
+
+export type BatchModChange =
+  | ({ kind: 'add' } & ModInfo)
+  | { kind: 'replace'; id: string; newId: string }
+  | { kind: 'enable' | 'disable' | 'remove'; id: string }
+
 export interface CurseForgeModSummary {
   id: string
   name: string

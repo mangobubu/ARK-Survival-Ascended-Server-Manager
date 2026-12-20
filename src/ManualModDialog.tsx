@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Input, Modal, Typography } from 'antd'
+import { normalizeModId, validModId } from './data'
 
 interface ManualModDialogProps {
   existingIds: ReadonlySet<string>
@@ -7,15 +8,11 @@ interface ManualModDialogProps {
   onCancel: () => void
 }
 
-function normalizeModId(id: string) {
-  return id.trim().replace(/^0+(?=\d)/, '')
-}
-
 export default function ManualModDialog({ existingIds, onAdd, onCancel }: ManualModDialogProps) {
   const [input, setInput] = useState('')
-  const ids = [...new Set(input.split(',').map(normalizeModId).filter(Boolean))]
+  const ids = [...new Set(input.split(/[,，\r\n]/).map(normalizeModId).filter(Boolean))]
   const existing = new Set(Array.from(existingIds, normalizeModId))
-  const invalidId = ids.find(id => !/^[1-9]\d*$/.test(id))
+  const invalidId = ids.find(id => !validModId(id))
   const newIds = ids.filter(id => !existing.has(id))
   const canAdd = !invalidId && newIds.length > 0
   const allAlreadyAdded = ids.length > 0 && newIds.length === 0
@@ -32,7 +29,7 @@ export default function ManualModDialog({ existingIds, onAdd, onCancel }: Manual
       okButtonProps={{ disabled: !canAdd }}
     >
       <div className="curseforge-mod-dialog__body">
-        <label htmlFor="manual-mod-ids">CurseForge 项目 ID，多个 ID 用英文逗号分隔</label>
+        <label htmlFor="manual-mod-ids">CurseForge 项目 ID，多个 ID 用逗号或换行分隔</label>
         <Input.TextArea
           id="manual-mod-ids"
           autoFocus
@@ -54,7 +51,7 @@ export default function ManualModDialog({ existingIds, onAdd, onCancel }: Manual
           </Typography.Text>
         )}
         <Typography.Text type="secondary">
-          在「全局设置 → CurseForge 接入」填写 API Key 后，即可在这里直接浏览和搜索 MOD。
+          在「全局设置 → CurseForge 接入」配置 API Key 后，也可从 CurseForge 目录搜索并添加 MOD。
         </Typography.Text>
       </div>
     </Modal>

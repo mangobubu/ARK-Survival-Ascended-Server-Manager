@@ -69,6 +69,12 @@ export function mapSelectionError(selection?: MapSelection) {
   }
 }
 
+export function normalizeModId(id: string) {
+  return id.trim().replace(/^0+(?=\d)/, '')
+}
+
+export const validModId = (id: string) => /^[1-9]\d*$/.test(id)
+
 export function getActiveModIds(mapCode: string, mods: ModItem[]) {
   const required = serverMapsByCode.get(mapCode)?.requiredMod
   const enabled = mods.filter(mod => mod.enabled).map(mod => mod.id.trim()).filter(Boolean)

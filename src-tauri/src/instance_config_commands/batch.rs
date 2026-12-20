@@ -9,6 +9,8 @@ use serde_json::{Map, Value};
 use std::{collections::HashMap, sync::LazyLock};
 use tauri::{AppHandle, State};
 
+mod mods;
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Choice {
@@ -54,9 +56,6 @@ static FIELDS: LazyLock<HashMap<String, Rule>> = LazyLock::new(|| {
 });
 
 fn validate_patch(patch: &Map<String, Value>) -> Result<(), String> {
-    if patch.is_empty() {
-        return Err("请至少添加一个要修改的参数".into());
-    }
     for (key, value) in patch {
         let valid = match FIELDS.get(key) {
             Some(Rule::Boolean) => value.is_boolean(),
@@ -86,16 +85,31 @@ fn validate_patch(patch: &Map<String, Value>) -> Result<(), String> {
 fn apply_patch(
     runtime: &AppRuntime,
     ids: Vec<String>,
-    patch: Map<String, Value>,
+    mut patch: Map<String, Value>,
     on_saved: impl Fn(&str),
 ) -> Result<Vec<BatchOutcome>, String> {
     validate_batch_ids(ids.iter().map(String::as_str))?;
+    if patch.is_empty() {
+        return Err("请至少添加一个要修改的参数或 MOD 操作".into());
+    }
+    // MOD 操作与普通参数一起校验、保存，但不能写入 ServerConfig。
+    let changes = patch
+        .remove("modChanges")
+        .map(mods::Changes::parse)
+        .transpose()?;
     validate_patch(&patch)?;
     let _configuration = runtime.begin_configuration_operation()?;
     let apply = |id: &str| {
         let _operation = runtime.begin_lifecycle_operation(id)?;
-        // 在锁内读取各自最新的草稿，保留待重启修改、MOD 及其他实例专属数据。
+        // 在锁内读取各自最新的草稿，不依赖打开弹窗时的列表快照。
         let mut editor = editor_config(runtime, id)?;
+        let changed = match &changes {
+            Some(changes) => changes.apply(&mut editor.draft.mods)?,
+            None => 0,
+        };
+        if changed == 0 && patch.is_empty() {
+            return Ok(None);
+        }
         let config = editor
             .draft
             .config
@@ -113,13 +127,22 @@ fn apply_patch(
             "已保存"
         };
         on_saved(id);
-        Ok(message.to_owned())
+        Ok(Some(match changes {
+            Some(_) => format!("{message}，变更 {changed} 个 MOD"),
+            None => message.to_owned(),
+        }))
     };
     Ok(ids
         .into_iter()
-        .map(|id| {
-            let result = apply(&id);
-            BatchOutcome::new(id, result)
+        .map(|id| match apply(&id) {
+            Ok(None) => BatchOutcome {
+                instance_id: id,
+                ok: false,
+                skipped: true,
+                message: "MOD 加载列表无需修改".into(),
+            },
+            Ok(Some(message)) => BatchOutcome::new(id, Ok(message)),
+            Err(error) => BatchOutcome::new(id, Err(error)),
         })
         .collect())
 }
@@ -195,6 +218,16 @@ mod tests {
             json!({"adminPassword":"secret"}),
             json!({"preservedIni":{}}),
             json!({"mods":[]}),
+            json!({"modChanges":[]}),
+            json!({"modChanges":null}),
+            json!({"modChanges":[{"kind":"add","id":"0"}]}),
+            json!({"modChanges":[{"kind":"remove","id":"01"}]}),
+            json!({"modChanges":[{"kind":"enable","id":"1 -port=123"}]}),
+            json!({"modChanges":[{"kind":"clear","id":"123"}]}),
+            json!({"modChanges":[{"kind":"add","id":"1","enabled":false}]}),
+            json!({"modChanges":[{"kind":"replace","id":"1","newId":"1"}]}),
+            json!({"modChanges":[{"kind":"replace","id":"1","newId":"2"},{"kind":"add","id":"2"}]}),
+            json!({"modChanges":[{"kind":"disable","id":"3"},{"kind":"remove","id":"3"}]}),
             json!({"maxPlayers":1.5}),
             json!({"xpMultiplier":-1}),
             json!({"pve":"true"}),
@@ -217,6 +250,150 @@ mod tests {
             );
         }
         assert_eq!(std::fs::read(&ini).unwrap(), original);
+    }
+
+    #[test]
+    fn 批量模组逐服增删替换和启停并保留顺序与元数据() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(temp.path());
+        let create = |name: &str, ids: &[(&str, bool)]| {
+            let mut payload = test_payload(&temp.path().join(name));
+            payload.name = name.into();
+            payload.id = Some(name.into());
+            payload.imported_mods = Some(
+                ids.iter()
+                    .map(|(id, enabled)| crate::models::ModItem {
+                        id: id.to_string(),
+                        name: format!("原名称 {id}"),
+                        version: "v1".into(),
+                        size: "1 MB".into(),
+                        enabled: *enabled,
+                        update_available: Some(true),
+                    })
+                    .collect(),
+            );
+            runtime.create_instance(payload).unwrap()
+        };
+        let first = create(
+            "first",
+            &[
+                ("11", true),
+                ("22", false),
+                ("33", true),
+                ("44", false),
+                ("55", true),
+                ("0066", false),
+            ],
+        );
+        let second = create("second", &[("22", true), ("77", true)]);
+        let conflict = create("conflict", &[("22", true), ("88", false)]);
+        let changes = json!([
+            {"kind":"replace","id":"22","newId":"88"},
+            {"kind":"remove","id":"33"},
+            {"kind":"enable","id":"44"},
+            {"kind":"disable","id":"55"},
+            {"kind":"add","id":"66"},
+            {"kind":"add","id":"99","name":"新模组","size":"2 MB","version":"v2"}
+        ]);
+        let ids = vec![first.id.clone(), conflict.id.clone(), second.id.clone()];
+        let patch = json!({"modChanges":changes, "xpMultiplier":3.5});
+        let results =
+            apply_patch(&runtime, ids, patch.as_object().unwrap().clone(), |_| {}).unwrap();
+        assert!(
+            results[0].ok && !results[1].ok && results[2].ok,
+            "{results:?}"
+        );
+        assert!(results[1].message.contains("88"));
+        assert_ne!(
+            runtime.get_config(&conflict.id).unwrap()["xpMultiplier"],
+            3.5
+        );
+        assert_eq!(runtime.get_mods(&conflict.id).unwrap().len(), 2);
+        for (instance, active) in [(&first, "11,44,99"), (&second, "88,77,66,99")] {
+            let config = runtime.get_config(&instance.id).unwrap();
+            assert_eq!(config["xpMultiplier"], 3.5);
+            assert!(config.get("modChanges").is_none());
+            let mods = runtime.get_mods(&instance.id).unwrap();
+            let args = ark_config::build_launch_arguments(instance, &config, &mods);
+            assert!(args.contains(&format!("-mods={active}")));
+            let ini = std::fs::read_to_string(
+                ark_config::config_dir(instance).join("GameUserSettings.ini"),
+            )
+            .unwrap();
+            assert!(
+                ini.lines()
+                    .any(|line| line == format!("ActiveMods={active}"))
+            );
+        }
+        let mods = runtime.get_mods(&first.id).unwrap();
+        assert_eq!(
+            mods.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["11", "88", "44", "55", "0066", "99"]
+        );
+        assert_eq!(mods[1].name, "MOD 88");
+        assert!(!mods[1].enabled && mods[1].update_available.is_none());
+        assert_eq!(mods[2].update_available, Some(true));
+        assert_eq!(mods[4].name, "原名称 0066");
+        assert!(!mods[4].enabled);
+        assert_eq!(mods[5].name, "新模组");
+
+        let patch = json!({"modChanges":changes});
+        let results = apply_patch(
+            &runtime,
+            vec![first.id, second.id],
+            patch.as_object().unwrap().clone(),
+            |_| panic!("无需修改时不应保存"),
+        )
+        .unwrap();
+        assert!(results.iter().all(|item| item.skipped && !item.ok));
+    }
+
+    #[test]
+    fn 仅修改模组保留待重启草稿且清空最后一个模组会更新启动参数() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(temp.path());
+        let instance = runtime
+            .create_instance(test_payload(&temp.path().join("asa")))
+            .unwrap();
+        let id = &instance.id;
+        let run = |change: Value| {
+            let patch = json!({"modChanges":[change]});
+            let results = apply_patch(
+                &runtime,
+                vec![id.clone()],
+                patch.as_object().unwrap().clone(),
+                |_| {},
+            )
+            .unwrap();
+            assert!(results[0].ok, "{results:?}");
+        };
+        run(json!({"kind":"add","id":"101"}));
+        let mut draft = editor_config(&runtime, id).unwrap().draft;
+        draft.mods[0].id = "202".into();
+        draft.config["sessionName"] = json!("待重启名称");
+        runtime.defer_config(id, draft).unwrap();
+        let read = || super::super::get_instance_mods_for_runtime(&runtime, id).unwrap();
+        assert_eq!(read()[0].id, "202");
+        run(json!({"kind":"replace","id":"202","newId":"303"}));
+        assert_eq!(read()[0].id, "303");
+        assert_eq!(runtime.get_mods(id).unwrap()[0].id, "101");
+        assert_eq!(
+            runtime.pending_config(id).unwrap().unwrap().config["sessionName"],
+            "待重启名称"
+        );
+        super::super::apply_pending_config(&runtime, id).unwrap();
+        run(json!({"kind":"remove","id":"303"}));
+        assert!(read().is_empty());
+        let args = ark_config::build_launch_arguments(
+            &instance,
+            &runtime.get_config(id).unwrap(),
+            &read(),
+        );
+        assert!(!args.iter().any(|arg| arg.starts_with("-mods=")));
+        let ini =
+            std::fs::read_to_string(ark_config::config_dir(&instance).join("GameUserSettings.ini"))
+                .unwrap();
+        assert!(ini.lines().any(|line| line == "ActiveMods="));
     }
 
     #[test]

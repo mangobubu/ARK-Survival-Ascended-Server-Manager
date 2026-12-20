@@ -10,7 +10,6 @@ import {
   FileSearchOutlined,
   FolderOpenOutlined,
   HistoryOutlined,
-  LinkOutlined,
   PlusOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
@@ -18,19 +17,16 @@ import {
   SettingOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons'
-import type { MouseEvent, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import {
   Alert,
-  Avatar,
   Button,
   Checkbox,
   Empty,
   Input,
   Modal,
-  Pagination,
   Progress,
   Space,
-  Spin,
   Switch,
   Tabs,
   Tag,
@@ -45,9 +41,7 @@ import DirectoryReload from './DirectoryReload'
 import { statusMeta } from './appShell'
 import HostDirectoryInput from './HostDirectoryInput'
 import ServerMapSelect from './ServerMapSelect'
-import ManualModDialog from './ManualModDialog'
-import { searchCurseForgeMods } from './backendApi'
-import { openExternalLink } from './externalLinks'
+import AddModDialog from './AddModDialog'
 import { hasLaunchFlag, launchArgumentTokens, setPlayerStorageFlag, transferBackupFlag, useStoreFlag } from './playerStorageArgs'
 import {
   AccordionGroup,
@@ -60,8 +54,6 @@ import {
   normalizeSearchText,
 } from './configPanelLayout'
 import type {
-  CurseForgeModSearchResult,
-  CurseForgeModSummary,
   GlobalSettings,
   InstanceDetailsEdits,
   ItemStackOverride,
@@ -71,23 +63,7 @@ import type {
 } from './types'
 
 const { Text, Paragraph } = Typography
-const downloadCountFormat = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 })
-const modDateFormat = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
-
 type AppLanguage = GlobalSettings['language']
-
-const CURSEFORGE_PAGE_SIZE = 20
-const EMPTY_CURSEFORGE_RESULT: CurseForgeModSearchResult = { items: [], totalCount: 0 }
-
-function formatDownloadCount(value: number) {
-  return downloadCountFormat.format(value)
-}
-
-function formatModDate(value: string) {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return '未知时间'
-  return modDateFormat.format(date)
-}
 
 interface ConfigTab {
   key: string
@@ -223,16 +199,8 @@ export default memo(function ConfigPanel({
   checkingMods = false, actionsDisabled = false,
 }: ConfigPanelProps) {
   const [messageApi, contextHolder] = message.useMessage()
-  const [modDialog, setModDialog] = useState<'manual' | 'catalog' | null>(null)
+  const [addingMods, setAddingMods] = useState(false)
   const [itemStackModalOpen, setItemStackModalOpen] = useState(false)
-  const [modSearch, setModSearch] = useState('')
-  const [modSearchPage, setModSearchPage] = useState(1)
-  const [modCatalog, setModCatalog] = useState<CurseForgeModSearchResult>(EMPTY_CURSEFORGE_RESULT)
-  const [modCatalogLoading, setModCatalogLoading] = useState(false)
-  const [modCatalogError, setModCatalogError] = useState('')
-  const [modCatalogReload, setModCatalogReload] = useState(0)
-  const [selectedCatalogMods, setSelectedCatalogMods] = useState<CurseForgeModSummary[]>([])
-  const modRequestSequence = useRef(0)
   const set = onConfigChange
   const commonField = renderCommonField(config, onConfigChange)
   const selection = details.map ?? getMapSelection(instance.mapCode, instance.map)
@@ -264,101 +232,8 @@ export default memo(function ConfigPanel({
     return () => { active = false }
   }, [hasItemOverrides, itemCatalog, itemStackModalOpen, messageApi])
   const existingModIds = useMemo(() => new Set(mods.map((mod) => mod.id)), [mods])
-  const selectedCatalogModIds = useMemo(
-    () => new Set(selectedCatalogMods.map((mod) => mod.id)),
-    [selectedCatalogMods],
-  )
-  const selectableCatalogMods = modCatalog.items.filter((mod) => !existingModIds.has(mod.id))
-  const selectedOnCurrentPage = selectableCatalogMods.filter((mod) => selectedCatalogModIds.has(mod.id)).length
-  const allCurrentPageSelected = selectableCatalogMods.length > 0
-    && selectedOnCurrentPage === selectableCatalogMods.length
-
-  const handleExternalLinkClick = (event: MouseEvent<HTMLElement>, url: string) => {
-    event.preventDefault()
-    void openExternalLink(url).catch((error) => {
-      void messageApi.error(`无法打开外部链接：${String(error)}`)
-    })
-  }
-
-  useEffect(() => {
-    if (modDialog !== 'catalog') return
-    const requestId = ++modRequestSequence.current
-    let cancelled = false
-    setModCatalogLoading(true)
-    setModCatalogError('')
-    const timer = window.setTimeout(() => {
-      void searchCurseForgeMods(
-        modSearch.trim(),
-        (modSearchPage - 1) * CURSEFORGE_PAGE_SIZE,
-        CURSEFORGE_PAGE_SIZE,
-      ).then((result) => {
-        if (cancelled || requestId !== modRequestSequence.current) return
-        setModCatalog(result)
-      }).catch((error) => {
-        if (cancelled || requestId !== modRequestSequence.current) return
-        setModCatalog(EMPTY_CURSEFORGE_RESULT)
-        setModCatalogError(String(error))
-      }).finally(() => {
-        if (!cancelled && requestId === modRequestSequence.current) setModCatalogLoading(false)
-      })
-    }, modSearch.trim() ? 350 : 0)
-
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-  }, [modDialog, modCatalogReload, modSearch, modSearchPage])
-
   const openItemStackModal = () => {
     setItemStackModalOpen(true)
-  }
-
-  const openModModal = () => {
-    setModSearch('')
-    setModSearchPage(1)
-    setModCatalog(EMPTY_CURSEFORGE_RESULT)
-    setModCatalogError('')
-    setSelectedCatalogMods([])
-    setModDialog(curseforgeApiKeyConfigured ? 'catalog' : 'manual')
-  }
-
-  const closeModModal = () => {
-    modRequestSequence.current += 1
-    setModDialog(null)
-  }
-
-  const toggleCatalogMod = (item: CurseForgeModSummary) => {
-    if (existingModIds.has(item.id)) return
-    setSelectedCatalogMods((current) => current.some((mod) => mod.id === item.id)
-      ? current.filter((mod) => mod.id !== item.id)
-      : [...current, item])
-  }
-
-  const toggleCurrentCatalogPage = () => {
-    const currentPageIds = new Set(selectableCatalogMods.map((mod) => mod.id))
-    if (allCurrentPageSelected) {
-      setSelectedCatalogMods((current) => current.filter((mod) => !currentPageIds.has(mod.id)))
-      return
-    }
-    setSelectedCatalogMods((current) => {
-      const selectedIds = new Set(current.map((mod) => mod.id))
-      return [...current, ...selectableCatalogMods.filter((mod) => !selectedIds.has(mod.id))]
-    })
-  }
-
-  const addMods = (items: Pick<ModItem, 'id' | 'name' | 'version' | 'size'>[]) => {
-    const additions: ModItem[] = items
-      .filter((item) => !existingModIds.has(item.id))
-      .map((item) => ({
-        id: item.id,
-        name: item.name,
-        version: item.version,
-        size: item.size,
-        enabled: true,
-      }))
-    if (additions.length === 0) return
-    onModsChange([...mods, ...additions])
-    closeModModal()
   }
 
   const moveMod = (index: number, direction: -1 | 1) => {
@@ -849,7 +724,7 @@ export default memo(function ConfigPanel({
       <SectionCard title="MOD 加载列表" icon={<BugOutlined />} note={`已启用 ${mods.filter((m) => m.enabled).length} / ${mods.length}`}>
         <div className="mod-toolbar">
           <div className="mod-toolbar__actions">
-            <Button type="primary" icon={<PlusOutlined />} onClick={openModModal}>添加 MOD</Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setAddingMods(true)}>添加 MOD</Button>
             <Button loading={checkingMods} icon={<ReloadOutlined />} onClick={onCheckModUpdates}>检查更新</Button>
           </div>
           <Text type="secondary">按列表顺序加载，靠上的 MOD 优先加载</Text>
@@ -963,161 +838,14 @@ export default memo(function ConfigPanel({
           )}
         </Modal>
       )}
-      {modDialog === 'manual' && (
-        <ManualModDialog
-          existingIds={existingModIds}
-          onAdd={ids => addMods(ids.map(id => ({
-            id,
-            name: `MOD ${id}`,
-            version: '等待检测',
-            size: '未知大小',
-          })))}
-          onCancel={closeModModal}
-        />
-      )}
-      <Modal
-        className="curseforge-mod-dialog"
-        centered
-        destroyOnHidden
-        open={modDialog === 'catalog'}
-        title={(
-          <div className="curseforge-mod-dialog__title">
-            <BugOutlined />
-            <span>添加 CurseForge MOD</span>
-            <Tag color="blue">ARK: Survival Ascended</Tag>
-          </div>
-        )}
-        width={860}
-        onCancel={closeModModal}
-        footer={[
-          <Button key="cancel" onClick={closeModModal}>取消</Button>,
-          <Button
-            key="add"
-            type="primary"
-            icon={<PlusOutlined />}
-            disabled={selectedCatalogMods.length === 0}
-            onClick={() => addMods(selectedCatalogMods)}
-          >
-            添加 {selectedCatalogMods.length > 0 ? `${selectedCatalogMods.length} 个 MOD` : '所选 MOD'}
-          </Button>,
-        ]}
-      >
-        <div className="curseforge-mod-dialog__body">
-          <Input
-            allowClear
-            autoFocus
-            aria-label="搜索 CurseForge MOD"
-            size="large"
-            prefix={<SearchOutlined />}
-            placeholder="搜索 MOD 名称或关键词"
-            value={modSearch}
-            onChange={(event) => {
-              setModSearch(event.target.value)
-              setModSearchPage(1)
-            }}
-          />
-
-          <div className="curseforge-mod-dialog__toolbar">
-            <Checkbox
-              checked={allCurrentPageSelected}
-              disabled={selectableCatalogMods.length === 0}
-              indeterminate={selectedOnCurrentPage > 0 && !allCurrentPageSelected}
-              onChange={toggleCurrentCatalogPage}
-            >
-              选择当前页
-            </Checkbox>
-            <Text type="secondary">
-              已选 {selectedCatalogMods.length} 个 · 共 {modCatalog.totalCount.toLocaleString('zh-CN')} 个结果
-            </Text>
-          </div>
-
-          <div className="curseforge-mod-dialog__results" aria-busy={modCatalogLoading}>
-            {modCatalogError ? (
-              <Alert
-                showIcon
-                type="error"
-                message="无法加载 CurseForge 官方 MOD"
-                description={modCatalogError}
-                action={<Button size="small" onClick={() => setModCatalogReload((value) => value + 1)}>重试</Button>}
-              />
-            ) : modCatalogLoading && modCatalog.items.length === 0 ? (
-              <div className="curseforge-mod-dialog__loading"><Spin /><Text type="secondary">正在获取官方 MOD 数据</Text></div>
-            ) : modCatalog.items.length === 0 ? (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={modSearch.trim() ? '没有找到匹配的 MOD' : '官方目录暂无可用 MOD'} />
-            ) : (
-              <div className="curseforge-catalog-list" role="list">
-                {modCatalog.items.map((item) => {
-                  const alreadyAdded = existingModIds.has(item.id)
-                  const selected = selectedCatalogModIds.has(item.id)
-                  return (
-                    <div
-                      className={`curseforge-catalog-item${selected ? ' curseforge-catalog-item--selected' : ''}${alreadyAdded ? ' curseforge-catalog-item--disabled' : ''}`}
-                      key={item.id}
-                      role="listitem"
-                    >
-                      <Checkbox
-                        aria-label={`选择 ${item.name}`}
-                        checked={alreadyAdded || selected}
-                        disabled={alreadyAdded}
-                        onChange={() => toggleCatalogMod(item)}
-                      />
-                      <Avatar
-                        className="curseforge-catalog-item__image"
-                        shape="square"
-                        size={52}
-                        src={item.thumbnailUrl ?? undefined}
-                        icon={<BugOutlined />}
-                      />
-                      <div className="curseforge-catalog-item__content">
-                        <div className="curseforge-catalog-item__heading">
-                          <strong title={item.name}>{item.name}</strong>
-                          {alreadyAdded && <Tag>已添加</Tag>}
-                        </div>
-                        <p title={item.summary}>{item.summary || '暂无简介'}</p>
-                        <div className="curseforge-catalog-item__meta">
-                          <span>{item.author}</span>
-                          <span>ID {item.id}</span>
-                          <span>{formatDownloadCount(item.downloadCount)} 次下载</span>
-                          <span>更新于 {formatModDate(item.dateModified)}</span>
-                        </div>
-                      </div>
-                      <div className="curseforge-catalog-item__release">
-                        <strong title={item.version}>{item.version}</strong>
-                        <span>{item.size}</span>
-                        <Tooltip title="在 CurseForge 查看">
-                          <Button
-                            aria-label={`在 CurseForge 查看 ${item.name}`}
-                            type="text"
-                            size="small"
-                            icon={<LinkOutlined />}
-                            href={item.websiteUrl}
-                            target="_blank"
-                            onClick={(event) => handleExternalLinkClick(event, item.websiteUrl)}
-                          />
-                        </Tooltip>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-            {modCatalogLoading && modCatalog.items.length > 0 && (
-              <div className="curseforge-mod-dialog__loading-overlay"><Spin size="small" /></div>
-            )}
-          </div>
-
-          {modCatalog.totalCount > CURSEFORGE_PAGE_SIZE && !modCatalogError && (
-            <Pagination
-              align="center"
-              current={modSearchPage}
-              pageSize={CURSEFORGE_PAGE_SIZE}
-              showSizeChanger={false}
-              total={Math.min(modCatalog.totalCount, 10_000)}
-              onChange={setModSearchPage}
-            />
-          )}
-        </div>
-      </Modal>
+      {addingMods && <AddModDialog
+        catalog={curseforgeApiKeyConfigured} existingIds={existingModIds}
+        onCancel={() => setAddingMods(false)}
+        onAdd={items => {
+          onModsChange([...mods, ...items.map(item => ({ ...item, enabled: true }))])
+          setAddingMods(false)
+        }}
+      />}
     </div>
   )
 })

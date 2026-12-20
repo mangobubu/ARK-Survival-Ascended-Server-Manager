@@ -1024,7 +1024,8 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
       <AppChildDialog dialog={webDialog} onClose={closeWebDialog} />
       {batchDialog && <Suspense fallback={null}>
         {batchDialog === 'parameters'
-          ? <BatchConfigDialog instances={selectedItems} onClose={() => setBatchDialog(null)} onSaved={ids => {
+          ? <BatchConfigDialog instances={selectedItems} curseforgeApiKeyConfigured={globalSettings.curseforgeApiKeyConfigured}
+            onClose={() => setBatchDialog(null)} onSaved={ids => {
               if (ids.includes(selectedIdRef.current)) reloadEditor()
               if (ids.length) void loadInstances().catch(error => messageApi.error(`刷新列表失败：${String(error)}`))
             }} />

@@ -7,6 +7,8 @@ use serde_json::Value;
 pub(crate) struct BatchOutcome {
     pub instance_id: String,
     pub ok: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub skipped: bool,
     pub message: String,
 }
 
@@ -15,6 +17,7 @@ impl BatchOutcome {
         Self {
             instance_id,
             ok: result.is_ok(),
+            skipped: false,
             message: result.unwrap_or_else(|error| error),
         }
     }
