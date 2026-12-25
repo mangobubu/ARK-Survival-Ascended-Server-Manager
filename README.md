@@ -1,97 +1,159 @@
-# 方舟进化飞升服务器管理器
+# ARK: Survival Ascended Server Manager
 
-基于 Tauri 2、Rust、React 19 与 Ant Design 6.5 的桌面端 ASA 服务器管理器。前端负责交互界面，实例、配置、安装更新、进程控制、日志、备份、导入导出等核心能力统一由 Rust 后端模块承载。
+**English** · [简体中文](./README.zh-CN.md)
 
-## 平台支持
+Manage ARK: Survival Ascended (ASA) dedicated servers on **Windows x64**. Install and update servers with SteamCMD, configure multiple instances, manage mods and plugins, monitor logs, and back up your worlds.
 
-- 当前项目仅面向 **Windows x64** 架构发布。
-- 原因：ARK: Survival Ascended Dedicated Server 当前运行与管理场景以 Windows 服务端环境为核心，本管理器也围绕 Windows 下的 ASA 服务端目录、进程与 SteamCMD 管理能力设计。
-- GitHub Releases 只会提供 Windows x64 构建产物，不提供 Linux、macOS 或 ARM 架构包。
+This desktop app uses Tauri 2 with a React 19 and Ant Design 6.5 interface. The Rust backend handles server operations, file management, and data storage.
 
-## 技术版本
+## Platform support
 
-- Tauri CLI / Rust `2.11.4`，JavaScript API `2.11.1`
-- React / React DOM `19.2.7`
-- Ant Design `6.5.0`
-- Vite `8.x`
-- TypeScript `6.x`
+The manager uses Windows directory layouts, process controls, and SteamCMD to manage ASA servers. Only Windows x64 builds are available on GitHub Releases. The project does not provide Linux, macOS, or ARM packages.
 
-## 配置分组
+## Getting started
 
-- **基础设置**中的「实例资料」可编辑实例名称、地图、实例目录和备注。切换目录后，管理器将配置写入新位置，原有服务端程序与存档需自行迁移。基础设置也包含端口、RCON、集群、常用倍率、PvE/PvP 与自动维护。
-- **高级设置**：世界节奏、生态、繁殖、建筑、部落、白名单与跨服传输控制。
-- **性能设置**：进程资源调度、网络 Tick、RCON 缓冲、存档策略和启动参数预览。
-- **MOD 设置**：CurseForge MOD ID、加载顺序、启用状态、更新策略与 `ActiveMods` 预览。
-- **日志参数**：`-servergamelog`、部落日志 RCON 输出、管理员审计、轮转、保留和日志筛选。
+### Set up SteamCMD
 
-字段提示区分了 ARK 的 `GameUserSettings.ini`、`Game.ini`、启动参数，以及管理器自身的资源监控/轮转策略。全局设置、实例、MOD、配置与日志均由 Rust 后端持久化保存，实例配置会写入真实 ARK 配置文件。
+On startup, the manager checks the SteamCMD directory in Global Settings. Select an existing `steamcmd.exe` or choose a parent directory to download the official installer from Valve.
 
-实例配置在停止输入约半秒后自动保存。手输目录时，按回车或移开焦点后提交。编辑器底部显示保存状态，遇到错误时可以修正输入或重试。切换实例和重启前会先完成当前修改的保存。
+The Rust backend downloads, extracts, and initializes SteamCMD in the background without opening a console window. The progress dialog shows the percentage complete, transfer speed, bytes downloaded, and total size. If the download fails, the manager leaves existing nonempty directories intact.
 
-服务器运行时，涉及地图、实例目录、游戏端口、RCON 端口或管理员密码的改动会和本次配置一起暂存，显示「已保存，待重启」。管理器保留旧进程的连接参数，正常停服后再写入新配置。点击「重启」并确认即可使用最新配置启动，已停止的实例会直接启动。
+### Set up storage
 
-## Rust 后端模块
+When the main window opens, the manager checks the server and backup directories in Global Settings. It creates missing directories, including parent folders, and reports invalid paths or creation errors in the UI.
 
-- **状态持久化**：全局设置、实例列表、配置、MOD 和日志统一写入应用数据目录。
-- **实例管理**：创建实例、校验端口、维护状态、安装路径、RCON 端口和运行信息。
-- **配置渲染**：根据界面配置生成 `GameUserSettings.ini`、`Game.ini` 和 ASA 启动参数。
-- **批量修改实例参数**　在实例列表勾选目标，打开「批量操作 → 批量修改实例参数」。可以搜索并添加多个参数，与 MOD 操作一起应用。只更新选中的项目，保留各实例的名称、端口、地图、目录、密码和待重启修改。运行中的实例需手动重启后生效。部分失败时可以只重试失败的实例。
-- **批量管理 MOD**　在批量修改窗口打开「MOD 加载列表」，也可在参数框搜索 `mod`。按名称或 ID 查找已有 MOD，悬停查看各实例的启用状态。可按 CurseForge 项目 ID 添加多个 MOD，使用逗号或换行分隔。配置 API Key 后也可从目录多选。新 MOD 追加到末尾并启用，「补齐」仅添加到缺少该 MOD 的实例。可批量启用、禁用、替换 ID 或删除。替换保留原位置和启用状态，两项 ID 同时存在的实例会提示冲突并保留原配置。删除只移出加载列表，保留磁盘文件。地图必需的 MOD 仍随地图加载。
-- **批量管理 API 插件**　勾选实例后打开「批量操作 → 批量管理 API 插件」。可以从官网目录分发免费插件，也可以选择「导入 ZIP 并分发」。每个 ZIP 应包含一个 ASA 插件，桌面端上限为 128 MiB，Web 端为 11 MiB。管理器只向已停服且 ASA Server API 就绪的实例写入 `ShooterGame/Binaries/Win64/ArkApi/Plugins` 下的对应插件目录。更新同名插件会保留各实例的配置和数据。卸载会删除插件目录及其中的数据，确认前请核对实例与目录。
-- **服务端安装/更新**通过 SteamCMD 匿名登录查询 ASA Dedicated Server `2430930` 的 `public` 分支。实例列表展示本机和官服版本，悬停可查看本机与 Steam 的 BuildID。各实例共用 5 分钟的公开构建缓存，点击「刷新列表」可立即重新查询。
-- **启动时检查更新**仅处理已启用自动更新且已停止或处于错误状态的实例。缺少服务端程序时自动安装。查到 Steam 公开构建后，BuildID 相同的实例跳过校验，构建不同或安装清单无法确认的实例进入更新队列。查询失败时跳过已安装实例。手动「安装/更新」和批量更新仍执行 `app_update 2430930 validate`，可用于修复损坏的文件。
-- 实例的 **更多** 菜单会根据 Win64 目录显示 **部署 ASA Server API** 或 **更新 ASA Server API**。已停止、或启动失败且进程已退出的实例均可操作。手动安装的 API 也会被识别。实例列表会在游戏版本下方显示本机已安装的 API 版本，检测到 API 文件但无法确认版本时显示「API 版本未识别」。启动时使用 `AsaApiLoader.exe`，安装了官方 `version.dll` 加载器时则由游戏进程加载。更新保留现有 API 和插件的 `config.json`，按版本复用 `cache/asa-server-api` 中的下载包。[ASA Server API 官方资源](https://ark-server-api.com/resources/asa-server-api.31/)
-- **进程控制**：启动 ASA 服务端可执行文件，捕获 stdout/stderr，停止时优先通过 RCON 保存世界。
-- **日志与状态事件**：玩家加入或退出时，管理器在「应用日志」和对应实例的「服务端窗口日志」各显示一条中文提示。右侧「游戏日志文件」可查看 ASA 写入文件的原文。Rust 后台推送 `asa:log-line` 和 `asa:instance-status` 事件，主窗口实时刷新。
-- 「服务端窗口日志」也显示 ASA 写入游戏日志的玩家死亡、驯服生物死亡、冷冻入仓、部落操作和管理员命令。可在实例的日志配置中启用游戏日志及部落日志输出。[ASA 服务端配置](https://ark.wiki.gg/wiki/Server_configuration)
-- **RCON 历史**随实例采集。独立进程在 ASA 启动完成后自动连接，退出管理器仍会继续记录，实例停止后结束。通过「更多 → RCON管理」可在开服或停服时翻阅游戏事件、管理命令及回包。窗口优先显示最近一页，每页最多 100 条，可按需翻阅更早记录或回到最新，复制按钮读取完整历史。历史保存在管理器数据目录的 `rcon-logs/<实例 ID 的 SHA-256>/history.jsonl`，手动清空只影响当前实例。
-- **备份与导入导出**：压缩 `ShooterGame/Saved`，支持实例/集群 JSON 导出与导入。
-- **迁移旧管理器配置**：在「快捷操作 → 批量导入 .profile」选择 Profiles 文件夹或多份配置。预览会核对 ASA 安装目录中的 INI、地图存档和启动日志，仅列出需要补填或选择来源的项目。确认导入会将配置写回原服务端目录，请先停止所选旧服。重复导入会跳过已登记的目录。
+The Rust backend stores global settings and syncs changes to the main window when you save. Settings no longer depend on WebView `localStorage`.
 
-## 持久化与内存复测
+### Install or update a server
 
-在项目根目录运行以下命令。三项测试均使用临时目录和模拟实例，不读写实际服务器。第一项对比单线程和四线程提交，每批 64 条日志。第二项测量四个线程写入日志期间读取实例列表的延迟。第三项在 Windows 上检查旧快照能否释放，并输出 Rust 测试进程的私有内存和工作集。第三项默认运行 100 轮，可通过环境变量 `ASA_SOAK_ROUNDS` 指定 1 至 2,000 轮，每轮写入 4 批。
+For a new server, choose **Add Instance** (添加实例), enter a name, select a map, and review the game and RCON ports. Once the instance appears in the list, open its **More** menu (⋯) and choose **Install/Update** (安装/更新).
 
-```powershell
-cargo test --release --manifest-path src-tauri/Cargo.toml --lib 满载快照 -- --ignored --nocapture
-cargo test --release --manifest-path src-tauri/Cargo.toml --lib 并发日志写入期间的状态读取延迟 -- --ignored --nocapture
-cargo test --release --manifest-path src-tauri/Cargo.toml --lib 持续写入并检查内存 -- --ignored --nocapture
-```
+The manager signs in to SteamCMD anonymously to check the `public` branch of ASA Dedicated Server (Steam app ID `2430930`). After installation, choose **Start** (启动) to launch the server.
 
-管理器已运行时，可通过以下脚本进行 8 小时采样，每分钟向本机临时目录的 CSV 文件追加一行。可用 `-ManagerProcessId` 指定进程，或用 `-DurationSeconds` 和 `-IntervalSeconds` 调整时长和间隔。脚本不会启动或停止服务器，按 Ctrl+C 可提前结束。
+The instance list shows the local and official server versions. Hover over the version to compare the local BuildID with Steam's public BuildID. All instances share a five-minute cache. Choose **Refresh List** (刷新列表) to check again immediately.
 
-```powershell
-.\scripts\Measure-ManagerMemory.ps1
-```
+On startup, the manager checks for updates only if the instance has automatic updates enabled and is stopped or in an error state.
 
-查看 `ManagerPrivateMiB` 与 `WebViewPrivateMiB` 时，请按独立窗口数、实例数及工作负载相同的时间段比较。`ManagerHandles` 和 `WebViewHandles` 可辅助识别反复开关窗口后没有释放的资源。首次加载或单次峰值不能单独证明泄漏。
+- If the server executable is missing, the manager installs it.
+- If the BuildIDs match, the manager skips validation. If they differ or the local installation manifest cannot confirm the build, the manager queues an update.
+- If the Steam query fails, the manager skips installed instances.
 
-## CurseForge 模组启动诊断
+Manual and batch updates run `app_update 2430930 validate`. Use either option to repair damaged files.
 
-在 **集群日志 / 实例状态** 选择实例，右侧 **游戏日志文件** 会实时显示本次启动的游戏日志和带 `[ArkApi]` 的加载器日志。模组查询和校验可查看游戏输出的 `LogCFCore` 行。SDK 允许共享读取独立日志时，对应行显示为 `[CFCore]`。模组查询返回 `serverUnreachable` 并导致实例退出时，在 **应用日志** 查看本次启动的诊断。管理器核对 `ShooterGame.log` 和 CFCore 的 `ModsUserData/logs`，从目标请求中提取游戏实际输出的 HTTP、libcurl 或 Windows 错误码。已有自定义 `-LogCmds` 的实例沿用原设置。[CurseForge SDK 错误说明](https://docs.curseforge.com/docs/game-integration/unreal/error-handling/) · [Unreal Engine 日志设置](https://dev.epicgames.com/documentation/unreal-engine/logging-in-unreal-engine)
+## Configure an instance
 
-如果游戏只输出 `serverUnreachable`，请在管理员 PowerShell 中从本项目根目录运行以下命令，把路径换成实例的安装目录。看到“跟踪已就绪”后，从管理器启动该实例。
+| Settings tab | What you can change |
+| --- | --- |
+| **Basic** (基础设置) | Instance name, map, installation directory, notes, ports, RCON, cluster settings, common multipliers, PvE/PvP, and automatic maintenance |
+| **Advanced** (高级设置) | World time, ecology, breeding, building, tribes, allowlists, and cross-server transfers |
+| **Performance** (性能设置) | Process scheduling, network tick rate, RCON buffering, and save policy. You can also preview launch arguments. |
+| **Mods** (MOD 设置) | CurseForge mod IDs, load order, enabled status, and update policy. You can also preview `ActiveMods`. |
+| **Logging** (日志参数) | `-servergamelog`, tribe log output over RCON, admin command auditing, log rotation, retention, and filters |
+
+Field hints show whether a setting belongs in `GameUserSettings.ini`, `Game.ini`, or the ASA launch arguments. They also identify resource monitoring and log rotation options that the manager handles itself.
+
+If you change the installation directory under **Basic → Instance Details** (实例资料), the manager writes configuration files to the new location. **You must move the server files and saved worlds manually.**
+
+### Saving and restarting
+
+The editor saves automatically about half a second after you stop typing. If you type a directory path, press Enter or leave the field to confirm it. Check the status at the bottom of the editor, correct invalid input, or retry a failed save. The manager finishes saving before you switch instances or restart a server.
+
+If you change the map, installation directory, game port, RCON port, or admin password while the server is running, the manager stages the entire edit and shows **Saved, restart required** (已保存，待重启). It keeps the current connection details until the server shuts down cleanly, then writes the new configuration. Choose **Restart** (重启) and confirm to apply it. If the instance is already stopped, this starts it directly.
+
+## Manage multiple instances
+
+### Edit settings in bulk
+
+Select the target instances and open **Batch Actions → Edit Instance Settings** (批量操作 → 批量修改实例参数). Search for and add one or more settings. You can apply mod changes in the same operation.
+
+Only selected settings change. Each instance keeps its name, ports, map, directory, passwords, and pending restart changes. Restart running instances manually to apply the changes. If some updates fail, you can retry just those instances.
+
+### Manage mods in bulk
+
+Open **Mod Load Order** (MOD 加载列表) in the batch editor or search for `mod` in the settings field. Find an existing mod by name or ID and hover over it to see where it is enabled.
+
+- **Add mods** by entering CurseForge project IDs separated by commas or line breaks. With a CurseForge API key, you can also select multiple mods from the catalog. New mods are enabled and appended to the load order.
+- **Add where missing** (补齐) adds the mod only to instances that do not already have it.
+- **Enable, disable, or replace mods** across instances. Replacing an ID preserves its position and enabled status. If an instance already has both IDs, the manager reports a conflict and leaves its configuration unchanged.
+- **Remove mods** to take them out of the load order. Files stay on disk. Mods required by the map still load with it.
+
+### Manage ASA Server API plugins in bulk
+
+Select instances and open **Batch Actions → Manage API Plugins** (批量操作 → 批量管理 API 插件). Choose free plugins from the official catalog or select **Import and Distribute ZIP** (导入 ZIP 并分发). Each ZIP must contain one ASA plugin. The size limit per archive is **128 MiB** on desktop and **11 MiB** in the web interface.
+
+The manager installs plugins only on stopped instances with ASA Server API ready. Each plugin has its own directory under `ShooterGame/Binaries/Win64/ArkApi/Plugins`. Updating a plugin with the same name preserves each instance's configuration and data.
+
+**Uninstalling a plugin deletes its directory and all data inside it.** Check the target instances and directories before confirming.
+
+## Install and update ASA Server API
+
+The **More** menu (⋯) offers **Deploy ASA Server API** (部署 ASA Server API) or **Update ASA Server API** (更新 ASA Server API) based on the files in `Win64`. The manager recognizes manual installations. You can deploy or update the API when the instance is stopped or when startup failed and the process has exited.
+
+The instance list shows the installed API version below the game version. If API files are present but their version cannot be determined, the list shows **API version unknown** (API 版本未识别).
+
+The manager starts the server with `AsaApiLoader.exe` unless the official `version.dll` loader is installed. In that case, the game process loads the API directly. Updates preserve existing `config.json` files for the API and its plugins. The manager reuses downloads by version from `cache/asa-server-api`.
+
+See the [official ASA Server API resource](https://ark-server-api.com/resources/asa-server-api.31/).
+
+## Logs and RCON history
+
+When a player joins or leaves, the manager displays a notification in Chinese in both **Application Log** (应用日志) and the instance's **Server Console** (服务端窗口日志). The **Game Log File** (游戏日志文件) pane on the right shows the original lines written by ASA.
+
+The server console also reports deaths of players and tamed creatures, creatures placed in cryopods, tribe activity, and admin commands recorded in the game log. Enable game logging and tribe log output in the instance's **Logging** tab. See the [ASA server configuration reference](https://ark.wiki.gg/wiki/Server_configuration).
+
+After ASA finishes starting, a separate process connects to RCON and records events until the instance stops. Recording continues if you close the manager.
+
+Open **More → RCON Management** (更多 → RCON管理) to browse game events, admin commands, and replies while the server is running or stopped. The newest page opens first, with up to 100 entries per page. You can browse older entries, return to the latest page, or copy the entire history.
+
+The manager stores each instance's history in its data directory under `rcon-logs/<SHA-256 of instance ID>/history.jsonl`. Clearing history affects only the selected instance.
+
+## Backups, imports, and exports
+
+The manager compresses `ShooterGame/Saved` for backups. You can export and import individual instances or whole clusters as JSON.
+
+To migrate profiles from an older manager, open **Quick Actions → Batch Import .profile** (快捷操作 → 批量导入 .profile). Select the `Profiles` folder or several `.profile` files. The preview checks INI files, map saves, and startup logs in the ASA installation directory. It prompts you only for missing values or a choice of source.
+
+**Stop the selected servers before confirming the import.** The manager writes configuration files back to the original server directories. Subsequent imports skip directories already registered with the manager.
+
+## Troubleshoot CurseForge mods at startup
+
+Select an instance under **Cluster Logs / Instance Status** (集群日志 / 实例状态). The **Game Log File** pane streams the current startup log and loader messages marked `[ArkApi]`. Look for `LogCFCore` lines to check mod lookups and validation. When the SDK allows shared access to its own log, those lines appear with the `[CFCore]` prefix.
+
+If a mod lookup returns `serverUnreachable` and the instance exits, check **Application Log** for diagnostics from that startup. The manager checks `ShooterGame.log` and CFCore's `ModsUserData/logs` for HTTP, libcurl, or Windows error codes associated with the failed request. It preserves any custom `-LogCmds` settings.
+
+If the game reports only `serverUnreachable`, open PowerShell as Administrator in the repository root. Replace the example path with the instance's installation directory and run the following command.
 
 ```powershell
 .\scripts\Trace-CurseForgeStartup.ps1 -InstallPath 'D:\ASA\Valguero' -Seconds 120
 ```
 
-脚本使用 Windows Performance Recorder 采集 ASA 游戏进程的 DNS、Winsock、WinHTTP 和 Schannel 事件。游戏退出或到达时限时会停止跟踪，在本机临时目录保存 ETL，并按所选实例的游戏 PID 显示非零错误码、时间和可用的目标地址。核对目标地址和时间时，注意游戏日志使用 UTC，脚本使用本机时间。HTTPS 服务返回的 HTTP 错误优先查看游戏日志。[Windows Performance Recorder](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/wpr-command-line-options)
+When the script displays `跟踪已就绪` (trace ready), start that instance from the manager. The script uses Windows Performance Recorder to collect DNS, Winsock, WinHTTP, and Schannel events for the ASA process. It stops when the game exits or the time limit expires, saves an ETL file in the local temporary directory, and lists nonzero error codes, timestamps, and available destination addresses for the selected game's process ID.
 
-## SteamCMD 初始化
+Game logs use UTC and the script uses local time. Account for the difference when matching requests by time and destination. For HTTP errors returned by an HTTPS service, check the game log first.
 
-- 应用启动时会检查全局设置中的 SteamCMD 目录。
-- 可选择已有的 `steamcmd.exe`，或选择上级目录并由管理器下载 Valve 官方安装包。
-- 下载、解压和首次初始化均由 Rust 后台执行；Windows 下不会显示 SteamCMD 控制台窗口。
-- 下载界面显示百分比、实时速度、已下载大小和总大小，失败时不会覆盖已有非空目录。
+[CurseForge SDK errors](https://docs.curseforge.com/docs/game-integration/unreal/error-handling/) · [Unreal Engine logging](https://dev.epicgames.com/documentation/unreal-engine/logging-in-unreal-engine) · [Windows Performance Recorder](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/wpr-command-line-options)
 
-## 存储目录初始化
+## Development
 
-- 主窗口启动后会检查全局设置中的服务器存储目录和备份存储目录。
-- 目录不存在时会自动递归创建；路径无效或创建失败时会在界面提示具体错误。
-- 全局设置不再依赖 WebView `localStorage`，设置窗口保存后会写入 Rust 后端状态并同步到主窗口。
+### Technology versions
 
-## 验证命令
+- Tauri CLI and Rust crate `2.11.4`, JavaScript API `2.11.1`
+- React and React DOM `19.2.7`
+- Ant Design `6.5.0`
+- Vite `8.x`
+- TypeScript `6.x`
+
+### Rust backend
+
+- **Persistence** stores global settings, instances, configurations, mods, and logs in the application data directory.
+- **Instance management** creates instances, validates ports, and tracks status, installation paths, RCON ports, and runtime information.
+- **Configuration** writes `GameUserSettings.ini` and `Game.ini` to the server directory and builds ASA launch arguments from the editor settings.
+- **Process control** starts the ASA server executable, captures stdout and stderr, and tries to save the world over RCON before shutdown.
+- **Live updates** use the `asa:log-line` and `asa:instance-status` events to refresh the main window.
+
+### Build and test
+
+Run these commands from the repository root.
 
 ```bash
 npm install
@@ -101,19 +163,40 @@ npm run tauri -- build --no-bundle
 npm run tauri -- dev
 ```
 
-## 发布规则
+### Persistence and memory tests
 
-- GitHub Release 工作流位于 `.github/workflows/release.yml`。
-- 只有推送形如 `v0.1.0`、`v1.2.3` 的 `v*.*.*` 版本标签时，才会触发 Release 构建。
-- Release 工作流固定使用 `windows-latest`，并显式指定 `x86_64-pc-windows-msvc` 目标，只生成 Windows x64 发布产物。
-- 示例：
+The following tests use temporary directories and simulated instances. They leave real servers untouched. Run them from the repository root and keep the Chinese test filters as written so Cargo can match the Rust test names.
+
+1. Compare single-threaded and four-threaded writes in batches of 64 log entries.
+2. Measure the time it takes to read the instance list while four threads write logs.
+3. On Windows, check that old snapshots are released and report the Rust test process's private memory and working set. The default is 100 rounds of four batches each. Set `ASA_SOAK_ROUNDS` to a value from 1 to 2,000 to change the number of rounds.
+
+```powershell
+cargo test --release --manifest-path src-tauri/Cargo.toml --lib 满载快照 -- --ignored --nocapture
+cargo test --release --manifest-path src-tauri/Cargo.toml --lib 并发日志写入期间的状态读取延迟 -- --ignored --nocapture
+cargo test --release --manifest-path src-tauri/Cargo.toml --lib 持续写入并检查内存 -- --ignored --nocapture
+```
+
+With the manager running, use the following script to sample memory for eight hours. It appends one row per minute to a CSV file in the local temporary directory. Use `-ManagerProcessId` to select a process or `-DurationSeconds` and `-IntervalSeconds` to adjust the duration and sampling interval. The script does not start or stop servers. Press Ctrl+C to end sampling early.
+
+```powershell
+.\scripts\Measure-ManagerMemory.ps1
+```
+
+Compare `ManagerPrivateMiB` and `WebViewPrivateMiB` across periods with the same number of open windows, instance count, and workload. Check `ManagerHandles` and `WebViewHandles` for resources that remain allocated after repeatedly opening and closing windows. Initial loading or a single spike is insufficient evidence of a leak.
+
+### Releases
+
+The GitHub Actions workflow in `.github/workflows/release.yml` runs only when a version tag matching `v*.*.*` is pushed, such as `v0.1.0` or `v1.2.3`. It builds Windows x64 artifacts on `windows-latest` using the `x86_64-pc-windows-msvc` target.
+
+To publish a release, maintainers create and push a version tag. The following example uses `v0.1.0`.
 
 ```bash
 git tag v0.1.0
 git push origin v0.1.0
 ```
 
-## 参数参考
+## References
 
 - [ARK Official Community Wiki · Server configuration](https://ark.wiki.gg/wiki/Server_configuration)
 - [Tauri releases](https://github.com/tauri-apps/tauri/releases)
