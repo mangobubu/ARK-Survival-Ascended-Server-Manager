@@ -1,6 +1,6 @@
 # ARK: Survival Ascended Server Manager
 
-**English** | [Simplified Chinese](./README.zh-CN.md)
+**English** | [简体中文](./README.zh-CN.md)
 
 Manage ARK: Survival Ascended (ASA) dedicated servers on **Windows x64**. Install and update servers with SteamCMD, configure multiple instances, manage mods and plugins, monitor logs, and back up your worlds.
 
