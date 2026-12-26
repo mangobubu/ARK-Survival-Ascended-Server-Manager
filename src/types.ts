@@ -101,6 +101,16 @@ export interface SteamCmdCheck {
   reason: string | null
 }
 
+export interface ManagerUpdate {
+  tag: string
+  totalBytes: number
+}
+
+export interface ManagerUpdateProgress extends ManagerUpdate {
+  downloadedBytes: number
+  bytesPerSecond: number
+}
+
 export interface SteamCmdProgress {
   phase: 'downloading' | 'extracting' | 'initializing' | 'completed'
   downloadedBytes: number

@@ -22,6 +22,22 @@ pub(crate) async fn handle_web_invoke(
 
     match command.as_str() {
         "app_version" => support::to_json(env!("CARGO_PKG_VERSION")),
+        "check_manager_update" => {
+            support::to_json(crate::manager_update::check_manager_update(app).await?)
+        }
+        "download_manager_update" => {
+            crate::manager_update::download_manager_update(
+                app,
+                support::required_arg(&args, "tag")?,
+            )
+            .await?;
+            Ok(Value::Null)
+        }
+        "open_manager_update" => {
+            crate::manager_update::open_manager_update(app, support::required_arg(&args, "tag")?)
+                .await?;
+            Ok(Value::Null)
+        }
         "get_asa_config_metadata" => settings::get_asa_config_metadata(),
         "ensure_storage_directories" => settings::ensure_storage_directories(&args),
         "check_steamcmd" => settings::check_steamcmd(&args),

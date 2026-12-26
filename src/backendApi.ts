@@ -25,6 +25,7 @@ import type {
   JobProgress,
   LogClearScope,
   LogLine,
+  ManagerUpdate,
   MapSelection,
   ModItem,
   PortCheckResult,
@@ -138,6 +139,12 @@ async function invokeCommand<T>(command: string, args: Record<string, unknown> =
   return webInvoke<T>(command, args)
 }
 
+// 专用确认框已列明操作对象，每个高风险 Web 请求仍需单独领取一次性令牌。
+async function invokeConfirmedCommand<T>(command: string, args: Record<string, unknown>) {
+  if (isTauriRuntime()) return invoke<T>(command, args)
+  return sendWebCommand<T>(await getWebCommandSecurityPolicy(command), args)
+}
+
 async function webInvoke<T>(command: string, args: Record<string, unknown>) {
   const policy = await getWebCommandSecurityPolicy(command)
   if (policy.risk === 'high' && !window.confirm(
@@ -201,6 +208,12 @@ async function requestWebRiskToken(command: string) {
 }
 
 export const getSettings = () => invokeCommand<GlobalSettings>('get_settings')
+
+export const checkManagerUpdate = () => invokeCommand<ManagerUpdate | null>('check_manager_update')
+
+export const downloadManagerUpdate = (tag: string) => invokeCommand<void>('download_manager_update', { tag })
+
+export const openConfirmedManagerUpdate = (tag: string) => invokeConfirmedCommand<void>('open_manager_update', { tag })
 
 export const getAsaConfigMetadata = () => invokeCommand<AsaConfigMetadataDocument>('get_asa_config_metadata')
 
@@ -320,19 +333,9 @@ export function batchManageApiPlugin(targets: { instanceId: string; folder?: str
   return invokeCommand<BatchOutcome[]>('batch_manage_api_plugin', { targets, action: operation })
 }
 
-// 停止确认框已列明操作对象，每个 Web 请求仍需单独领取一次性令牌。
-export async function stopConfirmedInstance(instanceId: string) {
-  const command = 'stop_instance'
-  const args = { instanceId }
-  if (isTauriRuntime()) return invoke<ServerInstance>(command, args)
-  return sendWebCommand<ServerInstance>(await getWebCommandSecurityPolicy(command), args)
-}
+export const stopConfirmedInstance = (instanceId: string) => invokeConfirmedCommand<ServerInstance>('stop_instance', { instanceId })
 
-export async function restartConfirmedInstance(instanceId: string) {
-  const command = 'restart_instance'
-  if (isTauriRuntime()) return invoke<ServerInstance>(command, { instanceId })
-  return sendWebCommand<ServerInstance>(await getWebCommandSecurityPolicy(command), { instanceId })
-}
+export const restartConfirmedInstance = (instanceId: string) => invokeConfirmedCommand<ServerInstance>('restart_instance', { instanceId })
 
 export const refreshInstanceStatus = (instanceId: string) => invokeCommand<ServerInstance>('refresh_instance_status', { instanceId })
 

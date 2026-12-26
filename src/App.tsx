@@ -60,6 +60,7 @@ import {
 import { openExternalLink } from './externalLinks'
 import { isTauriRuntime } from './runtime'
 import SteamCmdSetup from './SteamCmdSetup'
+import ManagerUpdateControl from './ManagerUpdateControl'
 import { currentWindowBackgroundColor } from './themePreference'
 import {
   ADD_INSTANCE_CREATED_EVENT,
@@ -1057,7 +1058,8 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
           <GithubOutlined aria-hidden="true" />
           {appVersionLabel}
         </a>
-        <div>
+        <ManagerUpdateControl />
+        <div className="app-footer__status">
           {draft && <span>▣ 实例配置　{saveStatus}</span>}
           <span className="app-footer__directory" title={configDirectory}>▧ 配置目录：{configDirectory}</span>
         </div>

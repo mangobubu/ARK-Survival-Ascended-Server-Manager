@@ -821,12 +821,21 @@ button, input, textarea { font: inherit; }
 .profile-import-field { margin: 10px 0 0 22px; overflow-wrap: anywhere; }
 
 .app-footer { min-height: 36px; flex: 0 0 36px; margin: 0 18px 8px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between; gap: 20px; border: 1px solid #103149; border-radius: 5px; background: linear-gradient(90deg, #041321, #03101c); color: #9eb0bf; font-size: 14px; white-space: nowrap; }
-.app-footer > div { display: flex; min-width: 0; gap: 30px; }
+.app-footer__status { display: flex; min-width: 0; gap: 30px; margin-left: auto; }
 .app-footer__repository { display: inline-flex; align-items: center; gap: 7px; min-height: 28px; border-radius: 3px; color: inherit; text-decoration: none; }
 .app-footer__repository .anticon { font-size: 17px; }
 .app-footer__repository:is(:hover, :focus-visible) { color: #42c4ff; text-decoration: underline; text-underline-offset: 3px; }
 .app-footer__repository:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 .app-footer__directory { overflow: hidden; text-overflow: ellipsis; }
+.manager-update-action { flex: none; min-height: 28px; padding: 0; border: 0; border-radius: 3px; background: none; color: #ff6577; font-weight: 600; cursor: pointer; }
+.manager-update-action:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
+.manager-update-action:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.manager-update-progress { flex: none; display: inline-flex; align-items: center; gap: 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.manager-update-progress progress { width: clamp(100px, 11vw, 190px); height: 7px; appearance: none; border: 0; border-radius: 5px; overflow: hidden; background: #7a99ad40; accent-color: #00b3ff; }
+.manager-update-progress progress::-webkit-progress-bar { background: transparent; }
+.manager-update-progress progress::-webkit-progress-value { background: #00b3ff; }
+.manager-update-progress strong { min-width: 4ch; text-align: right; color: #42c4ff; }
+.manager-update-progress span:last-child { min-width: 11ch; }
 .confirm-blue-icon { color: #00aaff; }
 
 .ant-btn { box-shadow: none; }
@@ -2181,6 +2190,8 @@ html.theme-light .steamcmd-progress-stats span {
 
 html.theme-light .app-footer { color: #42576b; }
 html.theme-light .app-footer__repository:is(:hover, :focus-visible) { color: #0369a1; }
+html.theme-light .manager-update-action { color: #c51636; }
+html.theme-light .manager-update-progress strong { color: #0369a1; }
 
 html.theme-light .settings-web-port-note {
   border-color: #c7d9e7;

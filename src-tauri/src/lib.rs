@@ -40,6 +40,7 @@ mod instance_data_commands;
 mod instance_file_manager;
 mod instance_query_commands;
 mod instance_runtime_config;
+mod manager_update;
 mod models;
 mod path_security;
 mod profile_import;
@@ -117,6 +118,7 @@ pub fn run() {
                 .settings()
                 .map_err(Box::<dyn std::error::Error>::from)?;
             app.manage(sync_events::SyncEventBus::default());
+            app.manage(manager_update::ManagerUpdater::default());
             app.manage(reverse_proxy::ReverseProxyManager::default());
             app.manage(web_server::WebServerManager::default());
             app.manage(runtime.clone());
@@ -172,6 +174,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_version,
+            manager_update::check_manager_update,
+            manager_update::download_manager_update,
+            manager_update::open_manager_update,
             asa_config_metadata::get_asa_config_metadata,
             storage::ensure_storage_directories,
             steamcmd::check_steamcmd,

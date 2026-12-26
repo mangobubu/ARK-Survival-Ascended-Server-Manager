@@ -8,6 +8,7 @@ import type {
   JobProgress,
   LogClearScope,
   LogLine,
+  ManagerUpdateProgress,
   ServerInstance,
 } from './types'
 import { ADD_INSTANCE_CREATED_EVENT, SETTINGS_CHANGED_EVENT } from './windowEvents'
@@ -21,6 +22,7 @@ export const INSTANCE_STATUS_EVENT = 'asa:instance-status'
 export const INSTANCE_METRICS_EVENT = 'asa:instance-metrics'
 export const BACKEND_RECONNECTED_EVENT = 'asa:backend-reconnected'
 export const JOB_PROGRESS_EVENT = 'asa:job-progress'
+export const MANAGER_UPDATE_PROGRESS_EVENT = 'asa:manager-update-progress'
 export const INSTANCE_CONFIG_CHANGED_EVENT = 'asa:instance-config-changed'
 export const INSTANCE_DELETED_EVENT = 'asa:instance-deleted'
 export const INSTANCES_CHANGED_EVENT = 'asa:instances-changed'
@@ -40,6 +42,7 @@ type BackendEventPayloadMap = {
   [INSTANCE_STATUS_EVENT]: ServerInstance
   [INSTANCE_METRICS_EVENT]: Array<Pick<ServerInstance, 'id' | 'pid' | 'players'> & { memoryUsageBytes: number | null }>
   [JOB_PROGRESS_EVENT]: JobProgress
+  [MANAGER_UPDATE_PROGRESS_EVENT]: ManagerUpdateProgress
   [INSTANCE_CONFIG_CHANGED_EVENT]: InstanceConfigChangedEvent
   [INSTANCE_DELETED_EVENT]: ServerInstance
   [INSTANCES_CHANGED_EVENT]: Record<string, never>

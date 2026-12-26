@@ -7,8 +7,7 @@ import type { MapSelection } from './types'
 const formatMapLabel = (map: { name: string; zhName: string }) => `${map.zhName}(${map.name})`
 const mapChoices: { value: string; selection: MapSelection }[] = [
   ...serverMapOptions.map(map => ({ value: formatMapLabel(map), selection: { code: map.code, kind: 'official' as const } })),
-  { value: '菲尤尔（自定义 ASA 地图）(Fjordur)', selection: { code: '', kind: 'fjordur' } },
-  { value: '自定义', selection: { code: '', kind: 'custom' } },
+  { value: '自定义地图', selection: { code: '', kind: 'custom' } },
 ]
 
 export function mapSelectionLabel(selection?: MapSelection) {

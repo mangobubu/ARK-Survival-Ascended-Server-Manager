@@ -13,6 +13,7 @@ pub const LOGS_RESET_EVENT: &str = "asa:logs-reset";
 pub const INSTANCE_STATUS_EVENT: &str = "asa:instance-status";
 pub const INSTANCE_METRICS_EVENT: &str = "asa:instance-metrics";
 pub const JOB_PROGRESS_EVENT: &str = "asa:job-progress";
+pub const MANAGER_UPDATE_PROGRESS_EVENT: &str = "asa:manager-update-progress";
 pub const INSTANCE_CONFIG_CHANGED_EVENT: &str = "asa:instance-config-changed";
 pub const INSTANCE_DELETED_EVENT: &str = "asa:instance-deleted";
 pub const INSTANCES_CHANGED_EVENT: &str = "asa:instances-changed";

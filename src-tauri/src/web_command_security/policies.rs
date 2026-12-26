@@ -13,6 +13,21 @@ pub(crate) struct WebCommandPolicy {
 const WEB_COMMAND_POLICIES: &[WebCommandPolicy] = &[
     policy("app_version", "读取应用版本", WebCommandRisk::Read),
     policy(
+        "check_manager_update",
+        "检查管理器更新",
+        WebCommandRisk::Read,
+    ),
+    policy(
+        "download_manager_update",
+        "下载管理器更新包",
+        WebCommandRisk::Write,
+    ),
+    policy(
+        "open_manager_update",
+        "在主机上打开管理器安装程序",
+        WebCommandRisk::High,
+    ),
+    policy(
         "get_asa_config_metadata",
         "读取 ASA 配置元数据",
         WebCommandRisk::Read,
