@@ -40,9 +40,14 @@ fn archive_url(tag: &str) -> String {
     format!("{RELEASES}/download/{tag}/{}", archive_name(tag))
 }
 
-fn newer_version(url: &str, current: &Version) -> Option<Version> {
-    let version = Version::parse(url.strip_prefix(RELEASES)?.strip_prefix("/tag/v")?).ok()?;
-    (version.pre.is_empty() && version.build.is_empty() && version > *current).then_some(version)
+fn newer_version(url: &str, current: &Version) -> Result<Option<Version>, String> {
+    let version = url
+        .strip_prefix(RELEASES)
+        .and_then(|path| path.strip_prefix("/tag/v"))
+        .and_then(|tag| Version::parse(tag).ok())
+        .filter(|v| v.pre.is_empty() && v.build.is_empty())
+        .ok_or("无法识别仓库的最新正式版本")?;
+    Ok((version > *current).then_some(version))
 }
 
 fn checksum(sums: &str, name: &str) -> Result<String, String> {
@@ -70,11 +75,12 @@ async fn latest(current: &Version, product: &str) -> Result<Option<Update>, Stri
     let client = client()?;
     let release = client
         .head(format!("{RELEASES}/latest"))
+        .header(reqwest::header::CACHE_CONTROL, "no-cache")
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
         .map_err(|e| format!("查询管理器版本失败：{e}"))?;
-    let Some(version) = newer_version(release.url().as_str(), current) else {
+    let Some(version) = newer_version(release.url().as_str(), current)? else {
         return Ok(None);
     };
     let tag = format!("v{version}");
@@ -121,6 +127,10 @@ struct UpdateState {
 }
 
 impl UpdateState {
+    fn needs_check(&self, refresh: bool) -> bool {
+        refresh || self.checked_at.is_none_or(|t| t.elapsed() >= CHECK_CACHE)
+    }
+
     fn require_version(&self, tag: &str) -> Result<&Update, String> {
         self.update
             .as_ref()
@@ -130,10 +140,13 @@ impl UpdateState {
 }
 
 #[tauri::command]
-pub(crate) async fn check_manager_update(app: AppHandle) -> Result<Option<Update>, String> {
+pub(crate) async fn check_manager_update(
+    app: AppHandle,
+    refresh: bool,
+) -> Result<Option<Update>, String> {
     let updater = app.state::<ManagerUpdater>();
     let mut state = updater.0.lock().await;
-    if state.checked_at.is_none_or(|t| t.elapsed() >= CHECK_CACHE) {
+    if state.needs_check(refresh) {
         let info = app.package_info();
         let update = latest(&info.version, &info.name).await?;
         if state.update != update {

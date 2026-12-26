@@ -1,6 +1,6 @@
 [package]
 name = "asa-server-manager"
-version = "0.7.4"
+version = "0.7.5"
 license-file = "../LICENSE"
 description = "ARK: Survival Ascended server manager prototype"
 authors = ["ASA Server Manager"]

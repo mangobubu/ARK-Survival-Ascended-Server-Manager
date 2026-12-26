@@ -9,21 +9,37 @@ use zip::{ZipWriter, write::SimpleFileOptions};
 #[test]
 fn 只提示版本号更高的正式版() {
     let current = Version::new(0, 7, 9);
-    for tag in [
-        "v0.7.8",
-        "v0.7.9",
-        "v0.8.0-beta",
-        "v1.0.0+test",
-        "v1.0",
-        "../v1.0.0",
-    ] {
-        assert!(newer_version(&format!("{RELEASES}/tag/{tag}"), &current).is_none());
+    for tag in ["v0.7.8", "v0.7.9"] {
+        assert_eq!(
+            newer_version(&format!("{RELEASES}/tag/{tag}"), &current),
+            Ok(None)
+        );
     }
-    assert!(newer_version("https://example.org/releases/tag/v1.0.0", &current).is_none());
     assert_eq!(
         newer_version(&format!("{RELEASES}/tag/v0.7.10"), &current),
-        Some(Version::new(0, 7, 10))
+        Ok(Some(Version::new(0, 7, 10)))
     );
+}
+
+#[test]
+fn 无效发布信息不能误报当前已是最新版() {
+    let current = Version::new(0, 7, 9);
+    for tag in ["v0.8.0-beta", "v1.0.0+test", "v1.0", "../v1.0.0"] {
+        assert!(newer_version(&format!("{RELEASES}/tag/{tag}"), &current).is_err());
+    }
+    assert!(newer_version("https://example.org/releases/tag/v1.0.0", &current).is_err());
+    assert!(newer_version(&format!("{RELEASES}/latest"), &current).is_err());
+}
+
+#[test]
+fn 手动检查跳过自动检查的五分钟缓存() {
+    let mut state = UpdateState::default();
+    assert!(state.needs_check(false));
+    state.checked_at = Some(Instant::now());
+    assert!(!state.needs_check(false));
+    assert!(state.needs_check(true));
+    state.checked_at = Some(Instant::now() - CHECK_CACHE);
+    assert!(state.needs_check(false));
 }
 
 #[test]

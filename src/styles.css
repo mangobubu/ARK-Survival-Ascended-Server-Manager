@@ -827,6 +827,8 @@ button, input, textarea { font: inherit; }
 .app-footer__repository:is(:hover, :focus-visible) { color: #42c4ff; text-decoration: underline; text-underline-offset: 3px; }
 .app-footer__repository:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 .app-footer__directory { overflow: hidden; text-overflow: ellipsis; }
+.manager-update-check.ant-btn { flex: none; height: 24px; padding-inline: 8px; font-size: 12px; gap: 5px; }
+.manager-update-current { color: #37da92; font-weight: 600; }
 .manager-update-action { flex: none; min-height: 28px; padding: 0; border: 0; border-radius: 3px; background: none; color: #ff6577; font-weight: 600; cursor: pointer; }
 .manager-update-action:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
 .manager-update-action:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
@@ -2190,6 +2192,7 @@ html.theme-light .steamcmd-progress-stats span {
 
 html.theme-light .app-footer { color: #42576b; }
 html.theme-light .app-footer__repository:is(:hover, :focus-visible) { color: #0369a1; }
+html.theme-light .manager-update-current { color: #087744; }
 html.theme-light .manager-update-action { color: #c51636; }
 html.theme-light .manager-update-progress strong { color: #0369a1; }
 

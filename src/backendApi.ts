@@ -209,7 +209,7 @@ async function requestWebRiskToken(command: string) {
 
 export const getSettings = () => invokeCommand<GlobalSettings>('get_settings')
 
-export const checkManagerUpdate = () => invokeCommand<ManagerUpdate | null>('check_manager_update')
+export const checkManagerUpdate = (refresh = false) => invokeCommand<ManagerUpdate | null>('check_manager_update', { refresh })
 
 export const downloadManagerUpdate = (tag: string) => invokeCommand<void>('download_manager_update', { tag })
 

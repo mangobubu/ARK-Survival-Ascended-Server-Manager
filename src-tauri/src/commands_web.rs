@@ -22,9 +22,13 @@ pub(crate) async fn handle_web_invoke(
 
     match command.as_str() {
         "app_version" => support::to_json(env!("CARGO_PKG_VERSION")),
-        "check_manager_update" => {
-            support::to_json(crate::manager_update::check_manager_update(app).await?)
-        }
+        "check_manager_update" => support::to_json(
+            crate::manager_update::check_manager_update(
+                app,
+                support::optional_arg(&args, "refresh")?.unwrap_or(false),
+            )
+            .await?,
+        ),
         "download_manager_update" => {
             crate::manager_update::download_manager_update(
                 app,
