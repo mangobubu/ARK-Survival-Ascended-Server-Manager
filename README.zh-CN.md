@@ -103,18 +103,6 @@ npm run tauri -- build --no-bundle
 npm run tauri -- dev
 ```
 
-## 发布规则
-
-- GitHub Release 工作流位于 `.github/workflows/release.yml`。
-- 只有推送形如 `v0.1.0`、`v1.2.3` 的 `v*.*.*` 版本标签时，才会触发 Release 构建。
-- Release 工作流固定使用 `windows-latest`，并显式指定 `x86_64-pc-windows-msvc` 目标，只生成 Windows x64 发布产物。
-- 示例：
-
-```bash
-git tag v0.1.0
-git push origin v0.1.0
-```
-
 ## 许可证
 
 本项目采用 [MIT + No Capture 许可证（MITNC-1.1）](./LICENSE)。这是一份源码可用许可证，允许符合许可条件且未被第 2 条排除的用户商用、修改和再分发。第三方组件沿用各自的许可证。

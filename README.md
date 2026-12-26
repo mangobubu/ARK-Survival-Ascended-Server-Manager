@@ -183,17 +183,6 @@ With the manager running, use the following script to sample memory for eight ho
 
 Compare `ManagerPrivateMiB` and `WebViewPrivateMiB` across periods with the same number of open windows, instance count, and workload. Check `ManagerHandles` and `WebViewHandles` for resources that remain allocated after repeatedly opening and closing windows. Initial loading or a single spike is insufficient evidence of a leak.
 
-### Releases
-
-The GitHub Actions workflow in `.github/workflows/release.yml` runs only when a version tag matching `v*.*.*` is pushed, such as `v0.1.0` or `v1.2.3`. It builds Windows x64 artifacts on `windows-latest` using the `x86_64-pc-windows-msvc` target.
-
-To publish a release, maintainers create and push a version tag. The following example uses `v0.1.0`.
-
-```bash
-git tag v0.1.0
-git push origin v0.1.0
-```
-
 ## License
 
 This project uses the [MIT + No Capture License (MITNC-1.1)](./LICENSE). This source-available license permits commercial use, modification, and redistribution subject to its conditions and the exclusions in Section 2. Third-party components retain their own licenses.
