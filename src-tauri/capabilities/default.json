@@ -26,6 +26,9 @@
         },
         {
           "url": "https://ark-server-api.com/resources/*"
+        },
+        {
+          "url": "https://github.com/mangobubu/ARK-Survival-Ascended-Server-Manager"
         }
       ]
     }

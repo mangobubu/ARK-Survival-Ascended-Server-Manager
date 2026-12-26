@@ -2,6 +2,12 @@
 
 ## 未发布
 
+## v0.7.3
+
+- 主界面左下角新增 GitHub 图标。点击图标或版本号即可打开[项目仓库](https://github.com/mangobubu/ARK-Survival-Ascended-Server-Manager)。桌面端使用系统默认浏览器，Web 端在新标签页打开。
+- 项目采用 [MITNC-1.1（MIT + No Capture）](https://github.com/mangobubu/ARK-Survival-Ascended-Server-Manager/blob/v0.7.3/LICENSE) 源码可用许可证。Windows 压缩包和安装目录均附带 `LICENSE` 全文。
+- 项目首页提供英文和简体中文两份使用说明，可在文档顶部切换语言。
+
 ## v0.7.2
 
 ### 批量管理 ASA 实例的 MOD

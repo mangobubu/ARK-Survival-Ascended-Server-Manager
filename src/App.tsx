@@ -7,6 +7,7 @@ import {
   DatabaseOutlined,
   ExclamationCircleFilled,
   FolderOpenOutlined,
+  GithubOutlined,
   PlayCircleFilled,
   ReloadOutlined,
   SettingOutlined,
@@ -56,6 +57,7 @@ import {
   stopConfirmedInstance,
   suggestInstancePorts,
 } from './backendApi'
+import { openExternalLink } from './externalLinks'
 import { isTauriRuntime } from './runtime'
 import SteamCmdSetup from './SteamCmdSetup'
 import { currentWindowBackgroundColor } from './themePreference'
@@ -86,6 +88,7 @@ const BatchConfigDialog = lazy(() => import('./BatchConfigDialog'))
 const ApiPluginManager = lazy(() => import('./ApiPluginManager'))
 const ProfileImportDialog = lazy(() => import('./ProfileImportDialog'))
 const BACKEND_SYNC_WATCHDOG_INTERVAL_MS = 15_000
+const REPOSITORY_URL = 'https://github.com/mangobubu/ARK-Survival-Ascended-Server-Manager'
 const appVersionLabel = `v${__APP_VERSION__}`
 
 // 实例列表和实时状态事件中的字段都是标量。
@@ -1039,7 +1042,21 @@ export default function App({ globalSettings, settingsReady, onSettingsChange }:
       )}
 
       <footer className="app-footer">
-        <Text type="secondary">{appVersionLabel}</Text>
+        <a
+          className="app-footer__repository"
+          href={REPOSITORY_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          title="在 GitHub 上查看项目仓库"
+          aria-label={`${appVersionLabel}，在 GitHub 上查看项目仓库`}
+          onClick={(event) => {
+            event.preventDefault()
+            void openExternalLink(REPOSITORY_URL).catch(error => messageApi.error(`无法打开 GitHub 仓库：${String(error)}`))
+          }}
+        >
+          <GithubOutlined aria-hidden="true" />
+          {appVersionLabel}
+        </a>
         <div>
           {draft && <span>▣ 实例配置　{saveStatus}</span>}
           <span className="app-footer__directory" title={configDirectory}>▧ 配置目录：{configDirectory}</span>

@@ -154,6 +154,7 @@ jobs:
           if (-not $artifacts) {
             throw '未找到 Windows x64 发布产物'
           }
+          Copy-Item -LiteralPath 'LICENSE' -Destination $artifactDir
 
           $zipPath = Join-Path $PWD "asa-server-manager-$tagName-windows-x64.zip"
           Compress-Archive -Path (Join-Path $artifactDir '*') -DestinationPath $zipPath -Force

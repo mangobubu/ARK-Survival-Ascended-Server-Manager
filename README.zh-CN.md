@@ -115,6 +115,10 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
+## 许可证
+
+本项目采用 [MIT + No Capture 许可证（MITNC-1.1）](./LICENSE)。这是一份源码可用许可证，允许符合许可条件且未被第 2 条排除的用户商用、修改和再分发。第三方组件沿用各自的许可证。
+
 ## 参数参考
 
 - [ARK Official Community Wiki · Server configuration](https://ark.wiki.gg/wiki/Server_configuration)

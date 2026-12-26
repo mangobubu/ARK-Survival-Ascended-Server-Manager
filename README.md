@@ -194,6 +194,10 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
+## License
+
+This project uses the [MIT + No Capture License (MITNC-1.1)](./LICENSE). This source-available license permits commercial use, modification, and redistribution subject to its conditions and the exclusions in Section 2. Third-party components retain their own licenses.
+
 ## References
 
 - [ARK Official Community Wiki - Server configuration](https://ark.wiki.gg/wiki/Server_configuration)
