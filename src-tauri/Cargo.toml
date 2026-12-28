@@ -1,6 +1,6 @@
 [package]
 name = "asa-server-manager"
-version = "0.7.5"
+version = "0.7.6"
 license-file = "../LICENSE"
 description = "ARK: Survival Ascended server manager prototype"
 authors = ["ASA Server Manager"]
@@ -15,6 +15,7 @@ tauri-build = { version = "2.6.3", features = [] }
 
 [dependencies]
 base64ct = "1.8.3"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 crc32fast = "1"
 dom_query = "0.27"
 futures-util = "0.3"

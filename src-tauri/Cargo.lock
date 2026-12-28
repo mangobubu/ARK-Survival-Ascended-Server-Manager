@@ -49,9 +49,10 @@ checksum = "2a4385e2e34eb35d6b3efe798b9eb88096925d87726c0798709bf56d9ed84af3"
 
 [[package]]
 name = "asa-server-manager"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "base64ct",
+ "chrono",
  "crc32fast",
  "dom_query",
  "futures-util",
